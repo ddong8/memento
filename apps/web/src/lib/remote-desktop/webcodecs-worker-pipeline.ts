@@ -17,8 +17,11 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
 (function () {
   var DECODER_RECOVERY_WINDOW_MS = 15000;
   var MAX_SUBMIT_TRACK_ENTRIES = 64;
-  var MAX_PACING_QUEUE = 3;
-  var PACING_HIGH_WATER_TICKS = 6;
+  var MAX_PACING_QUEUE = 6;
+  var PACING_TRIM_TARGET = 4;
+  var PACING_HIGH_WATER_DEPTH = 4;
+  var PACING_HIGH_WATER_TICKS = 10;
+  var RAF_KEEPALIVE_EMPTY_TICKS = 12;
   var METRICS_INTERVAL_MS = 250;
   var IDLE_METRICS_PAUSE_MS = 2000;
 
@@ -400,6 +403,9 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
 
   var frameQueue = [];
   var pacingHighWaterTicks = 0;
+  var rafEmptyTicks = 0;
+  var maxBurst = 0;
+  var rafTimestamps = [];
   var rafId = null;
   var fallbackTimerId = null;
   var metricsTimerId = null;
@@ -443,6 +449,9 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
     while (renderTimestamps.length > 0 && renderTimestamps[0] < cutoff) {
       renderTimestamps.shift();
     }
+    while (rafTimestamps.length > 0 && rafTimestamps[0] < cutoff) {
+      rafTimestamps.shift();
+    }
   }
 
   function buildMetrics() {
@@ -458,7 +467,9 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
       recoveries: totalRecoveries,
       width: width,
       height: height,
-      lastFrameId: lastFrameId
+      lastFrameId: lastFrameId,
+      rafHz: rafTimestamps.length,
+      maxBurst: maxBurst
     };
   }
 
@@ -855,17 +866,30 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
       closeFrameSafely(frameQueue.shift());
     }
     pacingHighWaterTicks = 0;
+    rafEmptyTicks = 0;
   }
 
   function renderLatestFrame() {
+    var tickNow = nowMs();
+    rafTimestamps.push(tickNow);
+    pruneRenderTimestamps(tickNow);
+
     if (frameQueue.length === 0) {
       pacingHighWaterTicks = 0;
+      rafEmptyTicks += 1;
+      // Keep VSync warm for ~12 ticks (~100-200ms) during active streaming so Chromium Viz never
+      // toggles SetNeedsBeginFrame(false -> true) between 60Hz frames and drops a VSync, then go 0% idle.
+      if (rafEmptyTicks < RAF_KEEPALIVE_EMPTY_TICKS && !disposed && !fatalTriggered) {
+        scheduleRender();
+      }
       return;
     }
-    // Self-draining anti-lag check: if host runs slightly faster than viewer VSync (e.g. 60.4Hz -> 60Hz)
-    // and pins the pacing queue at 3 frames for >=6 VSyncs (~100ms), shed 1 oldest frame so steady-state
-    // latency stays <= 1 frame (<= 16ms) while absorbing 1-2 frame WAN jitter bursts at locked 60fps.
-    if (frameQueue.length >= MAX_PACING_QUEUE) {
+    rafEmptyTicks = 0;
+
+    // Self-draining anti-lag check: only shed 1 oldest frame if the queue stays pinned >= 4 frames
+    // for 10 consecutive VSyncs (~166ms on 60Hz / ~83ms on 120Hz), absorbing 4-6 frame 53ms WAN SCTP
+    // bursts cleanly without dropping frames while preventing clock-drift latency buildup.
+    if (frameQueue.length >= PACING_HIGH_WATER_DEPTH) {
       pacingHighWaterTicks += 1;
       if (pacingHighWaterTicks >= PACING_HIGH_WATER_TICKS) {
         closeFrameSafely(frameQueue.shift());
@@ -875,8 +899,15 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
     } else if (frameQueue.length <= 1) {
       pacingHighWaterTicks = 0;
     }
+
     var frame = frameQueue.shift();
     if (!frame) return;
+
+    // Pre-arm the next VSync BEFORE GPU texImage2D/drawArrays so Viz never misses a BeginFrame deadline.
+    if (!disposed && !fatalTriggered) {
+      scheduleRender();
+    }
+
     try {
       if (disposed || fatalTriggered || !canvas) return;
       var w = frame.displayWidth || frame.codedWidth || configuredWidth || width;
@@ -931,9 +962,6 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
       handleFatalError("Canvas render error: " + msg);
     } finally {
       closeFrameSafely(frame);
-      if (frameQueue.length > 0 && !disposed && !fatalTriggered) {
-        scheduleRender();
-      }
     }
   }
 
@@ -944,16 +972,20 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
     }
     recordDecodeLatency(frame.timestamp);
     frameQueue.push(frame);
-    // Keep up to 3 decoded frames (0-33ms micro-jitter cushion) so 20-50ms WAN SCTP bursts
-    // smooth into locked 60fps instead of throwing away 20-35% of frames on 1-slot overwrite;
-    // trim immediately down to 2 frames if a real stall piles up >=4 frames.
+    if (frameQueue.length > maxBurst) {
+      maxBurst = frameQueue.length;
+    }
+    // Keep up to 6 decoded frames so 50ms+ WAN SCTP retransmit bursts (4-5 frames arriving together)
+    // drain smoothly across consecutive 60Hz/120Hz VSyncs with ZERO dropped frames; trim immediately
+    // down to 4 frames if a real stall piles up >=7 frames so latency stays strictly bounded.
     if (frameQueue.length > MAX_PACING_QUEUE) {
-      while (frameQueue.length > 2) {
+      while (frameQueue.length > PACING_TRIM_TARGET) {
         closeFrameSafely(frameQueue.shift());
         coalescedFrames += 1;
       }
       pacingHighWaterTicks = 0;
     }
+    rafEmptyTicks = 0;
     scheduleRender();
   }
 
@@ -1368,6 +1400,8 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
     lastDecodedFrameId = null;
     submitTimes.length = 0;
     renderTimestamps.length = 0;
+    rafTimestamps.length = 0;
+    maxBurst = 0;
   }
 
   self.onmessage = function (event) {

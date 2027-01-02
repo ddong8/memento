@@ -266,6 +266,8 @@ interface ActiveRemoteDesktopSession {
   nativeLastBitrateAdjustAt: number;
   nativeDroppedAckCount: number;
   nativeCoalescedAckCount: number;
+  lastClientRafHz: number | null;
+  lastClientMaxBurst: number | null;
   nativeFpsStressActive: boolean;
   nativeLastFpsAdjustAt: number;
   nativeFpsStressStrikes: number;
@@ -1066,6 +1068,8 @@ export class RemoteDesktopHostManager {
       nativeLastBitrateAdjustAt: 0,
       nativeDroppedAckCount: 0,
       nativeCoalescedAckCount: 0,
+      lastClientRafHz: null,
+      lastClientMaxBurst: null,
       nativeFpsStressActive: false,
       nativeLastFpsAdjustAt: 0,
       nativeFpsStressStrikes: 0,
@@ -3242,8 +3246,10 @@ export class RemoteDesktopHostManager {
     const rFps = session.lastRenderFps !== null ? String(session.lastRenderFps) : "--";
     const bufKb = Math.round(session.lastNativeBufferedBytes / 1024);
     const label = phase === "summary" ? "Remote desktop perf summary" : "Remote desktop perf";
+    const rafStr = session.lastClientRafHz !== null ? `, raf=${session.lastClientRafHz}Hz` : "";
+    const burstStr = session.lastClientMaxBurst !== null ? `, burst=${session.lastClientMaxBurst}` : "";
     this.log(
-      `${label}: ${session.sessionId} (transport=${session.transportMode}, rtt=${session.lastNativeRttMs}ms, hostFps=${session.lastNativeHostFps}, renderFps=${rFps}, target=${session.nativeWidth}x${session.nativeHeight}@${session.nativeFps}fps, bitrate=${session.nativeBitrateKbps}kbps/wire=${session.lastNativeWireBitrateKbps}kbps, enc=${enc}, dec=${dec}, q=${session.lastDecodeQueueSize}, buf=${bufKb}KB, hardDrops=${session.nativeHardDropCount}, ipcDrops=${session.nativeIpcDropCount}, cDrops=${session.nativeDroppedAckCount}, coal=${session.nativeCoalescedAckCount})`,
+      `${label}: ${session.sessionId} (transport=${session.transportMode}, rtt=${session.lastNativeRttMs}ms, hostFps=${session.lastNativeHostFps}, renderFps=${rFps}${rafStr}${burstStr}, target=${session.nativeWidth}x${session.nativeHeight}@${session.nativeFps}fps, bitrate=${session.nativeBitrateKbps}kbps/wire=${session.lastNativeWireBitrateKbps}kbps, enc=${enc}, dec=${dec}, q=${session.lastDecodeQueueSize}, buf=${bufKb}KB, hardDrops=${session.nativeHardDropCount}, ipcDrops=${session.nativeIpcDropCount}, cDrops=${session.nativeDroppedAckCount}, coal=${session.nativeCoalescedAckCount})`,
     );
   }
 
@@ -3260,6 +3266,12 @@ export class RemoteDesktopHostManager {
     session.nativeDroppedAckCount = droppedNow;
     if (msg.coalescedFrames !== undefined) {
       session.nativeCoalescedAckCount = msg.coalescedFrames;
+    }
+    if (msg.rafHz !== undefined) {
+      session.lastClientRafHz = msg.rafHz;
+    }
+    if (msg.maxBurst !== undefined) {
+      session.lastClientMaxBurst = msg.maxBurst;
     }
     session.lastRenderFps = msg.renderFps;
     session.lastDecodeMs = msg.decodeMs;

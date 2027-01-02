@@ -390,7 +390,7 @@ describe("WebCodecsVideoPipeline", () => {
     expect(dec.decodedChunks[1]!.type).toBe("delta");
 
     // Output two VideoFrames before rAF fires (normal WAN micro-jitter burst) -> BOTH are preserved in the
-    // 3-frame pacing FIFO and rendered smoothly across 2 consecutive VSyncs with ZERO dropped/coalesced frames!
+    // 6-frame pacing FIFO and rendered smoothly across 2 consecutive VSyncs with ZERO dropped/coalesced frames!
     const f1 = createMockVideoFrame(1920, 1080, 2 * 16_667);
     const f2 = createMockVideoFrame(1920, 1080, 3 * 16_667);
     dec.emitFrame(f1);
@@ -398,7 +398,7 @@ describe("WebCodecsVideoPipeline", () => {
     expect(f1.close).toHaveBeenCalledTimes(0);
     expect(f2.close).toHaveBeenCalledTimes(0);
 
-    // First VSync draws f1 & schedules next VSync for f2; second VSync draws f2 & closes it
+    // First VSync draws f1 & pre-arms next VSync for f2; second VSync draws f2 & closes it
     flushRaf();
     expect(drawImage).toHaveBeenCalledTimes(1);
     expect(drawImage).toHaveBeenCalledWith(f1, 0, 0);
@@ -413,35 +413,56 @@ describe("WebCodecsVideoPipeline", () => {
     expect(drawImage).toHaveBeenLastCalledWith(f2, 0, 0);
     expect(f2.close).toHaveBeenCalledTimes(1);
 
-    // Real stall backlog (4 frames before rAF) trims oldest 2 down to newest 2 immediately (zero VRAM leak!)
+    // 5-frame 53ms WAN SCTP retransmit burst fits inside the 6-frame pacing FIFO with ZERO coalescing;
+    // a real stall backlog (7 frames before rAF) trims oldest 3 down to newest 4 immediately (zero VRAM leak!)
     const s1 = createMockVideoFrame(1920, 1080, 4 * 16_667);
     const s2 = createMockVideoFrame(1920, 1080, 5 * 16_667);
     const s3 = createMockVideoFrame(1920, 1080, 6 * 16_667);
     const s4 = createMockVideoFrame(1920, 1080, 7 * 16_667);
+    const s5 = createMockVideoFrame(1920, 1080, 8 * 16_667);
+    const s6 = createMockVideoFrame(1920, 1080, 9 * 16_667);
+    const s7 = createMockVideoFrame(1920, 1080, 10 * 16_667);
     dec.emitFrame(s1);
     dec.emitFrame(s2);
     dec.emitFrame(s3);
     dec.emitFrame(s4);
+    dec.emitFrame(s5);
+    expect(s1.close).toHaveBeenCalledTimes(0);
+    expect(s5.close).toHaveBeenCalledTimes(0);
+    dec.emitFrame(s6);
+    expect(s1.close).toHaveBeenCalledTimes(0);
+    dec.emitFrame(s7);
     expect(s1.close).toHaveBeenCalledTimes(1);
     expect(s2.close).toHaveBeenCalledTimes(1);
-    expect(s3.close).toHaveBeenCalledTimes(0);
-    expect(s4.close).toHaveBeenCalledTimes(0);
-
-    flushRaf();
-    expect(drawImage).toHaveBeenLastCalledWith(s3, 0, 0);
     expect(s3.close).toHaveBeenCalledTimes(1);
-    flushRaf();
-    expect(drawImage).toHaveBeenLastCalledWith(s4, 0, 0);
-    expect(s4.close).toHaveBeenCalledTimes(1);
+    expect(s4.close).toHaveBeenCalledTimes(0);
+    expect(s5.close).toHaveBeenCalledTimes(0);
+    expect(s6.close).toHaveBeenCalledTimes(0);
+    expect(s7.close).toHaveBeenCalledTimes(0);
+
+    for (const expectedFrame of [s4, s5, s6, s7]) {
+      flushRaf();
+      expect(drawImage).toHaveBeenLastCalledWith(expectedFrame, 0, 0);
+      expect(expectedFrame.close).toHaveBeenCalledTimes(1);
+    }
+
+    // Bounded VSync warm keep-alive runs 12 empty ticks then goes 0% idle
+    expect(rafCallbacks).toHaveLength(1);
+    for (let i = 0; i < 12; i++) {
+      flushRaf();
+    }
+    expect(rafCallbacks).toHaveLength(0);
 
     const metrics = pipeline.getMetrics();
-    expect(metrics.renderFps).toBe(4);
+    expect(metrics.renderFps).toBe(6);
+    expect(metrics.rafHz).toBeGreaterThanOrEqual(6);
+    expect(metrics.maxBurst).toBe(7);
     expect(metrics.width).toBe(1920);
     expect(metrics.height).toBe(1080);
     expect(metrics.lastFrameId).toBe(3);
     // Backlog coalescing before rAF MUST NOT inflate droppedFrames (prevents host ABR false bitrate crush!)
     expect(metrics.droppedFrames).toBe(1); // ONLY the 1 pre-IDR delta drop
-    expect(metrics.coalescedFrames).toBe(2); // 2 stale stall-backlog frames trimmed
+    expect(metrics.coalescedFrames).toBe(3); // 3 stale stall-backlog frames trimmed
 
     pipeline.dispose();
     expect(dec.close).toHaveBeenCalledTimes(1);

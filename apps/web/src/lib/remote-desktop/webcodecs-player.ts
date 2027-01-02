@@ -72,6 +72,8 @@ export interface WebCodecsPipelineMetrics {
   width: number;
   height: number;
   lastFrameId: number;
+  rafHz?: number;
+  maxBurst?: number;
 }
 
 export interface WebCodecsVideoPipelineOptions {
@@ -98,8 +100,11 @@ const DEFAULT_KEYFRAME_THROTTLE_MS = 250;
 const DEFAULT_MAX_RECOVERIES_BEFORE_FATAL = 3;
 const DECODER_RECOVERY_WINDOW_MS = 15_000;
 const MAX_SUBMIT_TRACK_ENTRIES = 64;
-const MAX_PACING_QUEUE = 3;
-const PACING_HIGH_WATER_TICKS = 6;
+const MAX_PACING_QUEUE = 6;
+const PACING_TRIM_TARGET = 4;
+const PACING_HIGH_WATER_DEPTH = 4;
+const PACING_HIGH_WATER_TICKS = 10;
+const RAF_KEEPALIVE_EMPTY_TICKS = 12;
 
 const WEBGL2_VERTEX_SHADER = `#version 300 es
 out vec2 v_uv;
@@ -623,6 +628,9 @@ export class WebCodecsVideoPipeline {
 
   private readonly frameQueue: VideoFrame[] = [];
   private pacingHighWaterTicks = 0;
+  private rafEmptyTicks = 0;
+  private maxBurst = 0;
+  private readonly rafTimestamps: number[] = [];
   private rafId: number | null = null;
   private fallbackTimerId: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
@@ -917,6 +925,8 @@ export class WebCodecsVideoPipeline {
       width: this.width,
       height: this.height,
       lastFrameId: this.lastFrameId,
+      rafHz: this.rafTimestamps.length,
+      maxBurst: this.maxBurst,
     };
   }
 
@@ -1312,6 +1322,7 @@ export class WebCodecsVideoPipeline {
       if (stale) this.closeFrameSafely(stale);
     }
     this.pacingHighWaterTicks = 0;
+    this.rafEmptyTicks = 0;
   }
 
   private handleDecodedFrame(frame: VideoFrame): void {
@@ -1323,17 +1334,20 @@ export class WebCodecsVideoPipeline {
     this.recordDecodeLatency(frame.timestamp);
 
     this.frameQueue.push(frame);
-    // Adaptive 3-frame micro-jitter pacing FIFO (0-33ms cushion) absorbs WAN SCTP arrival bursts
-    // into locked 60fps instead of discarding 20-35% of frames on 1-slot overwrite; trim down to 2
-    // immediately if a real stall backs up >=4 frames. Do NOT count coalescing as droppedFrames.
+    if (this.frameQueue.length > this.maxBurst) {
+      this.maxBurst = this.frameQueue.length;
+    }
+    // Adaptive 6-frame micro-jitter pacing FIFO absorbs 50ms+ WAN SCTP arrival bursts into locked
+    // 60fps with zero dropped frames; trim down to 4 immediately if a real stall backs up >=7 frames.
     if (this.frameQueue.length > MAX_PACING_QUEUE) {
-      while (this.frameQueue.length > 2) {
+      while (this.frameQueue.length > PACING_TRIM_TARGET) {
         const stale = this.frameQueue.shift();
         if (stale) this.closeFrameSafely(stale);
         this.coalescedFrames += 1;
       }
       this.pacingHighWaterTicks = 0;
     }
+    this.rafEmptyTicks = 0;
     this.scheduleRender();
   }
 
@@ -1597,11 +1611,21 @@ export class WebCodecsVideoPipeline {
   }
 
   private renderLatestFrame(): void {
+    const tickNow = nowMs();
+    this.rafTimestamps.push(tickNow);
+    this.pruneRenderTimestamps(tickNow);
+
     if (this.frameQueue.length === 0) {
       this.pacingHighWaterTicks = 0;
+      this.rafEmptyTicks += 1;
+      if (this.rafEmptyTicks < RAF_KEEPALIVE_EMPTY_TICKS && !this.disposed && !this.fatalTriggered) {
+        this.scheduleRender();
+      }
       return;
     }
-    if (this.frameQueue.length >= MAX_PACING_QUEUE) {
+    this.rafEmptyTicks = 0;
+
+    if (this.frameQueue.length >= PACING_HIGH_WATER_DEPTH) {
       this.pacingHighWaterTicks += 1;
       if (this.pacingHighWaterTicks >= PACING_HIGH_WATER_TICKS) {
         const stale = this.frameQueue.shift();
@@ -1614,6 +1638,10 @@ export class WebCodecsVideoPipeline {
     }
     const frame = this.frameQueue.shift();
     if (!frame) return;
+
+    if (!this.disposed && !this.fatalTriggered) {
+      this.scheduleRender();
+    }
 
     try {
       if (this.disposed || this.fatalTriggered) {
@@ -1682,9 +1710,6 @@ export class WebCodecsVideoPipeline {
       this.handleFatalError(`Canvas render error: ${msg}`);
     } finally {
       this.closeFrameSafely(frame);
-      if (this.frameQueue.length > 0 && !this.disposed && !this.fatalTriggered) {
-        this.scheduleRender();
-      }
     }
   }
 
@@ -1710,6 +1735,9 @@ export class WebCodecsVideoPipeline {
     const cutoff = now - 1000;
     while (this.renderTimestamps.length > 0 && this.renderTimestamps[0]! < cutoff) {
       this.renderTimestamps.shift();
+    }
+    while (this.rafTimestamps.length > 0 && this.rafTimestamps[0]! < cutoff) {
+      this.rafTimestamps.shift();
     }
   }
 
@@ -1840,5 +1868,7 @@ export class WebCodecsVideoPipeline {
     this.lastDecodedFrameId = null;
     this.submitTimes.length = 0;
     this.renderTimestamps.length = 0;
+    this.rafTimestamps.length = 0;
+    this.maxBurst = 0;
   }
 }

@@ -297,6 +297,8 @@ describe("WebCodecsWorkerPipeline", () => {
         width: 3840,
         height: 2160,
         lastFrameId: 11,
+        rafHz: 120,
+        maxBurst: 3,
       },
     });
     expect(pipeline.getMetrics()).toEqual({
@@ -309,6 +311,8 @@ describe("WebCodecsWorkerPipeline", () => {
       width: 3840,
       height: 2160,
       lastFrameId: 11,
+      rafHz: 120,
+      maxBurst: 3,
     });
 
     worker.emit({ type: "keyframe" });
@@ -547,29 +551,33 @@ describe("WebCodecsWorkerPipeline", () => {
     expect(dec.configured[0]!.codec).toBe("avc1.640033");
     expect(dec.decoded).toHaveLength(1);
 
-    // Emit 2 frames before rAF (normal WAN micro-jitter burst) -> both paced across consecutive VSyncs;
-    // emitting 4 frames (stall backlog) immediately trims oldest 2 down to newest 2 (zero VRAM leak!)
-    const f1Close = vi.fn();
-    const f2Close = vi.fn();
-    const f3Close = vi.fn();
-    const f4Close = vi.fn();
-    dec.output({ displayWidth: 3840, displayHeight: 2160, timestamp: 16_667, close: f1Close });
-    dec.output({ displayWidth: 3840, displayHeight: 2160, timestamp: 33_334, close: f2Close });
-    expect(f1Close).toHaveBeenCalledTimes(0);
-    expect(f2Close).toHaveBeenCalledTimes(0);
-    dec.output({ displayWidth: 3840, displayHeight: 2160, timestamp: 50_001, close: f3Close });
-    dec.output({ displayWidth: 3840, displayHeight: 2160, timestamp: 66_668, close: f4Close });
-    expect(f1Close).toHaveBeenCalledTimes(1);
-    expect(f2Close).toHaveBeenCalledTimes(1);
-    expect(f3Close).toHaveBeenCalledTimes(0);
-    expect(f4Close).toHaveBeenCalledTimes(0);
+    // Emit 5 frames before rAF (53ms WAN SCTP retransmit burst) -> ALL preserved in 6-frame pacing FIFO;
+    // emitting 7 frames (real stall backlog) immediately trims oldest 3 down to newest 4 (zero VRAM leak!)
+    const closes = Array.from({ length: 7 }, () => vi.fn());
+    for (let i = 0; i < 6; i++) {
+      dec.output({
+        displayWidth: 3840,
+        displayHeight: 2160,
+        timestamp: (i + 1) * 16_667,
+        close: closes[i]!,
+      });
+      expect(closes[0]).toHaveBeenCalledTimes(0);
+    }
+    dec.output({ displayWidth: 3840, displayHeight: 2160, timestamp: 7 * 16_667, close: closes[6]! });
+    expect(closes[0]).toHaveBeenCalledTimes(1);
+    expect(closes[1]).toHaveBeenCalledTimes(1);
+    expect(closes[2]).toHaveBeenCalledTimes(1);
+    expect(closes[3]).toHaveBeenCalledTimes(0);
+    expect(closes[4]).toHaveBeenCalledTimes(0);
+    expect(closes[5]).toHaveBeenCalledTimes(0);
+    expect(closes[6]).toHaveBeenCalledTimes(0);
 
     // Queue snapshot before rAF -> resolves directly from live VideoFrame
     workerSelf.onmessage!({
       data: { type: "snapshot", id: 42, mime: "image/png", quality: 0.92, timeoutMs: 350 },
     });
 
-    // Flush rAF #1 -> renders f3 (4K -> 3008x1692 Catmull-Rom bicubic) & schedules rAF #2 for f4
+    // Flush rAF #1 -> renders f4 (4K -> 3008x1692 Catmull-Rom bicubic) & pre-arms next rAF
     const cb1 = rafQueue.shift()!;
     cb1();
     await Promise.resolve();
@@ -579,12 +587,19 @@ describe("WebCodecsWorkerPipeline", () => {
     expect(offscreen.height).toBe(1692);
     expect(viewport).toHaveBeenCalledWith(0, 0, 3008, 1692);
     expect(uniform1f).toHaveBeenCalledWith({ id: "u_bicubic" }, 1.0);
-    expect(f3Close).toHaveBeenCalledTimes(1);
-    expect(f4Close).toHaveBeenCalledTimes(0);
+    expect(closes[3]).toHaveBeenCalledTimes(1);
+    expect(closes[4]).toHaveBeenCalledTimes(0);
+    for (const idx of [4, 5, 6]) {
+      expect(rafQueue).toHaveLength(1);
+      rafQueue.shift()!();
+      expect(closes[idx]).toHaveBeenCalledTimes(1);
+    }
+    // Bounded VSync keep-alive runs 12 empty ticks then goes 0% idle
     expect(rafQueue).toHaveLength(1);
-    const cb2 = rafQueue.shift()!;
-    cb2();
-    expect(f4Close).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 12; i++) {
+      rafQueue.shift()!();
+    }
+    expect(rafQueue).toHaveLength(0);
     expect(outbound).toContainEqual({ type: "dimensions", width: 3840, height: 2160, configured: true });
     expect(outbound).toContainEqual({ type: "snapshot", id: 42, blob: fakeSnapshotBlob });
 

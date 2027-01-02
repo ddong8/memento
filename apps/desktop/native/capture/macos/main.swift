@@ -56,7 +56,7 @@ private struct CaptureConfig: Sendable, Equatable {
     mutating func sanitize() {
         width = CaptureConfig.clampEven(width, min: 320, max: 3840)
         height = CaptureConfig.clampEven(height, min: 240, max: 2160)
-        fps = max(15, min(60, fps))
+        fps = max(10, min(60, fps))
         kbps = max(400, min(35000, kbps))
         if displayId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             displayId = "primary"
@@ -557,7 +557,7 @@ private final class VTEncoder: @unchecked Sendable {
     }
 
     func updateFrameRate(fps newFps: Int) {
-        let clamped = max(15, min(60, newFps))
+        let clamped = max(10, min(60, newFps))
         lock.lock()
         defer { lock.unlock() }
         self.fps = clamped

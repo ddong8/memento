@@ -156,7 +156,7 @@ struct CaptureConfig {
     void sanitize() {
         width = clampEven(static_cast<int>(width), 320, 3840);
         height = clampEven(static_cast<int>(height), 240, 2160);
-        fps = static_cast<uint32_t>(std::max(15, std::min(60, static_cast<int>(fps))));
+        fps = static_cast<uint32_t>(std::max(10, std::min(60, static_cast<int>(fps))));
         kbps = static_cast<uint32_t>(std::max(400, std::min(35000, static_cast<int>(kbps))));
         if (displayId.empty()) displayId = "0";
     }

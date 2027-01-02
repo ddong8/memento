@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f6888dbf` · Updated: `2027-01-02`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `97ceb05e` · Updated: `2027-01-02`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 514 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `dd9bc73c` (2027-01-02): fix(remote-desktop): 修复 Windows 远控色彩范围全幅输出未标记导致浅灰边框过曝变白问题并统一 BT.709 限幅色彩空间 (v1.0.328)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ENT-DEVICE-POLICY`
+- 最近改动 (Latest): `f5599e04` (2027-01-02): fix(remote-desktop): Windows 采集端改用 GPU HLSL 精确 BT.709 限幅色域转换绕过驱动忽略限幅参数导致的浅灰边框发白问题 (v1.0.329)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -801,16 +801,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (30 commits)
-- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (25 commits)
-- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (22 commits)
-- [`apps/desktop/native/capture/windows/main.cpp`](apps/desktop/native/capture/windows/main.cpp) (19 commits)
-- [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (19 commits)
-- [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (17 commits)
-- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (17 commits)
+- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (29 commits)
+- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (24 commits)
+- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (21 commits)
+- [`apps/desktop/native/capture/windows/main.cpp`](apps/desktop/native/capture/windows/main.cpp) (20 commits)
+- [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (18 commits)
+- [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (16 commits)
 - [`apps/web/src/lib/remote-desktop/webcodecs-player.ts`](apps/web/src/lib/remote-desktop/webcodecs-player.ts) (16 commits)
-- [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (13 commits)
+- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (16 commits)
 - [`apps/web/test/webcodecs-player.test.ts`](apps/web/test/webcodecs-player.test.ts) (12 commits)
+- [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (12 commits)
 
 ## 8. Development & Verification Commands
 
@@ -833,10 +833,10 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `f5599e04` (2027-01-02): fix(remote-desktop): Windows 采集端改用 GPU HLSL 精确 BT.709 限幅色域转换绕过驱动忽略限幅参数导致的浅灰边框发白问题 (v1.0.329)
 - `dd9bc73c` (2027-01-02): fix(remote-desktop): 修复 Windows 远控色彩范围全幅输出未标记导致浅灰边框过曝变白问题并统一 BT.709 限幅色彩空间 (v1.0.328)
 - `7853e7ee` (2027-01-02): perf(remote-desktop): 消除剪贴板截图轮询900ms主线程PNG压缩冻结、禁用Windows窗口遮挡节流并补全端到端间隔遥测 (v1.0.327)
 - `30531614` (2027-01-02): perf(remote-desktop): 升级6帧平滑队列、VSync预热保活、消除视频层毛玻璃GPU回读并补全rAF与突发帧遥测 (v1.0.326)
-- `018fb538` (2027-01-02): perf(remote-desktop): 客户端 WebCodecs 升级 3 帧自适应微抖动平滑队列消除公网单槽丢帧并补全合并帧观测 (v1.0.325)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -859,8 +859,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `f5599e04` fix(remote-desktop): Windows 采集端改用 GPU HLSL 精确 BT.709 限幅色域转换绕过驱动忽略限幅参数导致的浅灰边框发白问 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 - `dd9bc73c` fix(remote-desktop): 修复 Windows 远控色彩范围全幅输出未标记导致浅灰边框过曝变白问题并统一 BT.709 限幅色彩空间 (v1.0 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
-- `7853e7ee` perf(remote-desktop): 消除剪贴板截图轮询900ms主线程PNG压缩冻结、禁用Windows窗口遮挡节流并补全端到端间隔遥测 (v1.0.3 → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

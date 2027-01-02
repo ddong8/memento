@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
-import { applySkillInjection, isValidSkillName, mementoStamp, type SkillDirTarget } from "../src/skill-inject.js";
+import { applySkillInjection, defaultSkillDirs, isValidSkillName, mementoStamp, type SkillDirTarget } from "../src/skill-inject.js";
 
 const md = (name: string, step: string) => `---\nname: ${name}\ndescription: "deploy it"\n---\n\n# ${name}\n\n1. ${step}\n`;
 
@@ -146,4 +146,22 @@ it("invalid names are refused", async () => {
   const out = await run([{ slug: "../escape", version: 1, content: "x" }], ["claude"]);
   expect(out["claude/../escape"]).toBe("error: invalid skill");
   expect(existsSync(join(tmp, ".claude", "escape", "SKILL.md"))).toBe(false);
+});
+
+it("Alma: skills go to ~/.config/alma/skills, next to the user's own, only where Alma is installed", async () => {
+  const deploy = { slug: "deploy", version: 1, content: md("deploy", "push main") };
+  const almaRun = (skills: Record<string, unknown>[]) => applySkillInjection({ skills, targets: ["alma"], dirs: defaultSkillDirs(tmp), statePath });
+  await almaRun([deploy]);
+  expect(existsSync(join(tmp, ".config"))).toBe(false);
+
+  const mine = skillFile(join(".config", "alma"), "mine");
+  mkdirSync(dirname(mine), { recursive: true });
+  writeFileSync(mine, "my own skill");
+  const out = await almaRun([deploy, { slug: "mine", version: 1, content: md("mine", "x") }]);
+  expect(out["alma/deploy"]).toBe("written");
+  expect(out["alma/mine"]).toMatch(/^skipped/);
+  expect(readFileSync(skillFile(join(".config", "alma"), "deploy"), "utf8")).toContain("push main");
+
+  expect((await almaRun([]))["alma/deploy"]).toBe("removed");
+  expect(readFileSync(mine, "utf8")).toBe("my own skill");
 });

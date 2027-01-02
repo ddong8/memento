@@ -318,7 +318,7 @@ const memory: DeepStringify<typeof zhSlice> = {
   },
   skills: {
     title: "Skills",
-    subtitle: "Each night your finished sessions are reviewed and multi-step procedures that worked become skills. Published skills go into Claude Code (~/.claude/skills) and Codex / Gemini (~/.agents/skills), on the devices and tools switched on under Profile.",
+    subtitle: "Each night your finished sessions are reviewed and multi-step procedures that worked become skills. Published skills go into Claude Code (~/.claude/skills), Codex / Gemini (~/.agents/skills) and Alma (~/.config/alma/skills), on the devices and tools switched on under Profile.",
     tooOld: "The server is too old to have skills.",
     reviewNow: "Review now",
     reviewing: "Reviewing…",

@@ -8,6 +8,7 @@ export const TARGET_META: Record<string, { label: string; file: string; desc: st
   workbuddy: { label: "WorkBuddy", file: "~/.workbuddy/MEMORY.md", desc: "腾讯全场景智能体工作台" },
   openclaw: { label: "OpenClaw", file: "~/.openclaw/workspace/USER.md", desc: "开源智能体工作区" },
   hermes: { label: "Hermes", file: "~/.hermes/SOUL.md", desc: "多代理自进化中枢" },
+  alma: { label: "Alma", file: "~/.config/alma/USER.md", desc: "多模型桌面 AI 客户端" },
 };
 
 export interface PersonaSection {

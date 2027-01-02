@@ -132,7 +132,7 @@ describe("ACP tool conversation parsers & timeline conversion", () => {
     ]);
   });
 
-  it("parses OpenCode & Kiro normalized JSONL and preserves execution_mode on timeline turns", () => {
+  it("parses OpenCode, Kiro & Alma normalized JSONL and preserves execution_mode on timeline turns", () => {
     const raw = [
       JSON.stringify({ type: "user", role: "user", content: "检查 CI", timestamp: "2026-12-06T00:00:01Z" }),
       JSON.stringify({ type: "reasoning", role: "assistant", content: "[AI 思考过程]", thinking: "先看 workflow", timestamp: "2026-12-06T00:00:02Z" }),
@@ -140,7 +140,7 @@ describe("ACP tool conversation parsers & timeline conversion", () => {
       JSON.stringify({ type: "assistant", role: "assistant", content: "CI 配置正常。", timestamp: "2026-12-06T00:00:04Z" }),
     ].join("\n");
 
-    for (const toolId of ["opencode", "kiro"] as const) {
+    for (const toolId of ["opencode", "kiro", "alma"] as const) {
       const stored = messagesToStore(raw, toolId);
       const turns = messagesToTurns(
         stored.map((m, i) => ({
@@ -159,5 +159,23 @@ describe("ACP tool conversation parsers & timeline conversion", () => {
       expect((turns[1]!.toolCalls?.[0] as { binary?: string } | undefined)?.binary).toBe(toolId);
       expect(turns[1]!.thinking).toContain("先看 workflow");
     }
+  });
+
+  it("keeps a prompt Alma wrote itself out of the user's turns", () => {
+    const raw = [
+      JSON.stringify({ type: "system", role: "system", content: "定时任务的提示词", timestamp: "2026-12-30T00:00:01Z" }),
+      JSON.stringify({ type: "assistant", role: "assistant", content: "今天没有新邮件。", timestamp: "2026-12-30T00:00:02Z" }),
+      JSON.stringify({ type: "user", role: "user", content: "明天也看一下", timestamp: "2026-12-30T00:00:03Z" }),
+    ].join("\n");
+    const stored = messagesToStore(raw, "alma");
+    expect(stored.map((m) => [m.role, m.messageType])).toEqual([["system", "system"], ["assistant", "assistant"], ["user", "user"]]);
+    const turns = messagesToTurns(
+      stored.map((m, i) => ({
+        lineNumber: i + 1, role: m.role, messageType: m.messageType, content: m.content, metadata: m.metadata,
+        timestamp: m.timestamp?.toISOString() ?? null,
+      })),
+      "alma",
+    );
+    expect(turns.map((t) => [t.role, t.content])).toEqual([["assistant", "今天没有新邮件。"], ["user", "明天也看一下"]]);
   });
 });

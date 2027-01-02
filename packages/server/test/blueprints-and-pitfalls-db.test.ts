@@ -111,8 +111,9 @@ describe("blueprint picking, code blueprint rename, pitfalls formatting, and pro
       "codex",
       "antigravity",
       "openclaw",
+      "alma",
     ]);
-    expect(targetsOff(["claude_code", "codex", "antigravity", "openclaw"])).toEqual(["workbuddy", "hermes"]);
+    expect(targetsOff(["claude_code", "codex", "antigravity", "openclaw", "alma"])).toEqual(["workbuddy", "hermes"]);
   });
 
   it("pitfallsCleared maps the cleared ids to the rows in force, once each", () => {

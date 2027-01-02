@@ -28,7 +28,7 @@ const TOOL_NAMES: Record<string, string> = {
   claude_code: "Claude Code", codex: "Codex", antigravity: "Antigravity", workbuddy: "WorkBuddy",
   openclaw: "OpenClaw", obsidian: "Obsidian", cursor: "Cursor", gemini: "Gemini CLI",
   opencode: "OpenCode", kiro: "Kiro", copilot: "Copilot CLI", windsurf: "Windsurf", vscode: "VS Code", hermes: "Hermes",
-  workspace: "本地项目",
+  alma: "Alma", workspace: "本地项目",
 };
 
 /** Directories made by tools, not projects a person works on: executor clones, WorkBuddy's dated task folders, scratch repos. */
@@ -180,6 +180,7 @@ export default function ProjectsPage() {
                     { value: "codex", label: "Codex" },
                     { value: "antigravity", label: "Antigravity" },
                     { value: "workbuddy", label: "WorkBuddy" },
+                    { value: "alma", label: "Alma" },
                     { value: "obsidian", label: "Obsidian" },
                     { value: "cursor", label: "Cursor" },
                     { value: "vscode", label: "VS Code" },

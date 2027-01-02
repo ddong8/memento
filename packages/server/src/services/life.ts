@@ -32,6 +32,7 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   opencode: "OpenCode",
   kiro: "Kiro",
   copilot: "Copilot CLI",
+  alma: "Alma",
   pycharm: "PyCharm",
   intellij: "IntelliJ IDEA",
 };

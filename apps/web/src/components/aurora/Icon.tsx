@@ -162,6 +162,7 @@ export const TOOL_HUE: Record<string, { h: number; bg: string }> = {
   windsurf:       { h: 170, bg: "#0D9488" },
   vscode:         { h: 210, bg: "#007ACC" },
   hermes:         { h: 200, bg: "#0071A4" },
+  alma:           { h: 37,  bg: "#9A6700" },
   workspace:      { h: 201, bg: "#0071E3" },
   external_chat:  { h: 199, bg: "#0EA5E9" },
 };

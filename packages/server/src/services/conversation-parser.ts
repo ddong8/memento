@@ -748,8 +748,8 @@ export function parseConversationObject(obj: Record<string, unknown>, toolId: st
     if (msgType.startsWith("session.") || msgType.startsWith("turn.") || msgType.startsWith("assistant.turn_")) return null;
   }
 
-  // --- OpenCode & Kiro CLI (normalized JSONL from SQLite watcher) ---
-  if (toolId === "opencode" || toolId === "kiro") {
+  // --- OpenCode, Kiro CLI & Alma (normalized JSONL from SQLite watcher) ---
+  if (toolId === "opencode" || toolId === "kiro" || toolId === "alma") {
     if (msgType === "reasoning") {
       const thinking = String(obj.thinking ?? obj.content ?? "").trim();
       return thinking ? makeMsg({ role: "assistant", content: "[AI 思考过程]", thinking, timestamp, rawType: "reasoning" }) : null;
@@ -772,6 +772,11 @@ export function parseConversationObject(obj: Record<string, unknown>, toolId: st
       const thinking = String(obj.thinking ?? "").trim();
       if (!content && !thinking) return null;
       return makeMsg({ role, content: content || "[AI 思考过程]", thinking, timestamp, rawType: msgType || role });
+    }
+    // A prompt the tool wrote itself (Alma's scheduled runs and agent reports): kept, but not as the user's words
+    if (msgType === "system") {
+      const content = extractContent(obj.content ?? "").trim();
+      return content ? makeMsg({ role: "system", content, timestamp, rawType: msgType }) : null;
     }
     return null;
   }

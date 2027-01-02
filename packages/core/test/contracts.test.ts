@@ -227,6 +227,7 @@ describe("device, agent tool & managed policy contracts", () => {
     expect(normalizeAgentToolId("codebuddy")).toBe("workbuddy");
     expect(normalizeAgentToolId("gemini-cli")).toBe("gemini");
     expect(normalizeAgentToolId("copilot_cli")).toBe("copilot");
+    expect(normalizeAgentToolId("Alma")).toBe("alma");
 
     // Prototype keys and invalid inputs must return null
     expect(normalizeAgentToolId("constructor")).toBeNull();

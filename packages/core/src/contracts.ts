@@ -325,6 +325,7 @@ export const AGENT_TOOL_IDS = [
   "cline",
   "openclaw",
   "hermes",
+  "alma",
 ] as const;
 
 export type AgentToolId = (typeof AGENT_TOOL_IDS)[number];
@@ -356,6 +357,7 @@ const AGENT_TOOL_ALIASES: Readonly<Record<string, AgentToolId>> = {
   cline: "cline",
   openclaw: "openclaw",
   hermes: "hermes",
+  alma: "alma",
 };
 
 export function isAgentToolId(value: unknown): value is AgentToolId {

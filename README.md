@@ -170,11 +170,12 @@ sequenceDiagram
 | **Cursor** | 会话 `~/.cursor/projects` | JSONL / JSON |
 | **Windsurf** | Cascade 记录 `~/.codeium/windsurf/cascade` | JSON / Markdown |
 | **Cline / Roo Code** | VS Code `globalStorage` 里的 `tasks` | JSON / Markdown |
+| **Alma** | 对话库 `chat_threads.db`（只读；交给 Claude Code / Codex / Antigravity 执行的轮次由它们各自采集，不重复入库；隐身对话不采集） | SQLite |
 | **Obsidian** | 从 Obsidian 自己的 `obsidian.json` 找到全部 vault 的笔记 | Markdown |
 
 `~/.memento/collector.json` 的 `extra_watch_dirs` 可以再加要采集的 Markdown 目录。
 
-OpenClaw、Hermes 不采集对话,只接收个人画像。画像会写进各工具的全局说明文件:Claude Code `~/.claude/CLAUDE.md`、Codex `~/.codex/AGENTS.md`、Antigravity / Gemini `~/.gemini/GEMINI.md`、WorkBuddy `~/.workbuddy/MEMORY.md`、OpenClaw `~/.openclaw/workspace/USER.md`、Hermes `~/.hermes/SOUL.md`。只改 `<!-- memento:begin -->` 到 `<!-- memento:end -->` 之间,写哪些工具在应用里按设备选。
+OpenClaw、Hermes 不采集对话,只接收个人画像。画像会写进各工具的全局说明文件:Claude Code `~/.claude/CLAUDE.md`、Codex `~/.codex/AGENTS.md`、Antigravity / Gemini `~/.gemini/GEMINI.md`、WorkBuddy `~/.workbuddy/MEMORY.md`、OpenClaw `~/.openclaw/workspace/USER.md`、Hermes `~/.hermes/SOUL.md`、Alma `~/.config/alma/USER.md`。只改 `<!-- memento:begin -->` 到 `<!-- memento:end -->` 之间,写哪些工具在应用里按设备选。
 
 ## 🚀 快速开始
 

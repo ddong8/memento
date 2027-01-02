@@ -216,6 +216,7 @@ export function formatToolDisplayName(toolId?: string | null): string {
     kiro: "Kiro",
     copilot: "Copilot CLI",
     obsidian: "Obsidian",
+    alma: "Alma",
   };
   return map[toolId.toLowerCase()] || toolId;
 }
@@ -239,6 +240,7 @@ export function resolveToolBrandId(toolId?: string | null): string | null {
     kiro: "kiro",
     copilot: "copilot",
     obsidian: "obsidian",
+    alma: "alma",
   };
   return alias[key] ?? null;
 }

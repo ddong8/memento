@@ -18,6 +18,7 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   windsurf: "Windsurf",
   vscode: "VS Code",
   hermes: "Hermes",
+  alma: "Alma",
   workspace: "本地项目",
   claude_desktop: "Claude Desktop",
   gemini_app: "Google Gemini",

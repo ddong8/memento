@@ -2,7 +2,8 @@ import { existsSync, watch, type FSWatcher } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-import { findKiroDb, findOpenCodeDb } from "./acp-sync.js";
+import { findKiroDb, findOpenCodeDb, type SqliteSessionToolId } from "./acp-sync.js";
+import { findAlmaDb } from "./alma-sync.js";
 import { healAllAntigravitySessions } from "./antigravity.js";
 import { codexHomeDir, findLatestCodexSqlite, healCodexThreadProjects } from "./codex-sqlite.js";
 import { homeDir, type CollectorConfig } from "./config.js";
@@ -79,7 +80,7 @@ export class FileWatcher {
   private reconcileTimer: NodeJS.Timeout | undefined;
   private reconcileInterval: NodeJS.Timeout | undefined;
   private readonly watchers: FSWatcher[] = [];
-  private readonly sqliteTargets = new Map<string, "opencode" | "kiro" | "codex">();
+  private readonly sqliteTargets = new Map<string, SqliteSessionToolId>();
   /** Last observed `(mtimeMs, size)` signature of `<db>` + `<db>-wal` so unchanged DBs skip full SQLite scans. */
   private readonly sqliteDbSignatures = new Map<string, string>();
   private readonly sqliteDebounce = new Map<string, NodeJS.Timeout>();
@@ -323,8 +324,8 @@ export class FileWatcher {
     return true;
   }
 
-  /** Reads changed sessions from a SQLite-backed store (OpenCode / Kiro / Codex fallback) and uploads normalized JSONL. */
-  async syncSqliteAcp(toolId: "opencode" | "kiro" | "codex", dbPath: string, opts?: { force?: boolean }): Promise<number> {
+  /** Reads changed sessions from a SQLite-backed store (OpenCode / Kiro / Alma / Codex fallback) and uploads normalized JSONL. */
+  async syncSqliteAcp(toolId: SqliteSessionToolId, dbPath: string, opts?: { force?: boolean }): Promise<number> {
     return syncSqliteAcpStore(this.syncCtx(), toolId, dbPath, opts);
   }
 
@@ -352,9 +353,10 @@ export class FileWatcher {
   }
 
   private ensureSqliteAcpWatchers(): void {
-    const found: [string | null, "opencode" | "kiro" | "codex"][] = [
+    const found: [string | null, SqliteSessionToolId][] = [
       [findOpenCodeDb(this.home), "opencode"],
       [findKiroDb(this.home), "kiro"],
+      [findAlmaDb(this.home), "alma"],
       [findLatestCodexSqlite(codexHomeDir(this.home), "thread_history_"), "codex"],
     ];
     for (const [dbPath, toolId] of found) {
@@ -366,7 +368,9 @@ export class FileWatcher {
         const w = this.watchImpl(dir, { persistent: false }, (_event, file) => {
           if (this.disposed || !file) return;
           const name = file.toString();
-          if (name !== base && name !== `${base}-wal` && name !== `${base}-shm`) return;
+          // Not `-shm`: it holds no data, and our own read-only open touches it while the tool isn't running, so
+          // every read would set off the next one
+          if (name !== base && name !== `${base}-wal`) return;
           clearTimeout(this.sqliteDebounce.get(dbPath));
           const timer = setTimeout(() => {
             this.sqliteDebounce.delete(dbPath);

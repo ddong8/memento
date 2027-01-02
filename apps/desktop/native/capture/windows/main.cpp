@@ -107,6 +107,42 @@ float4 PSMain(VSOut inp) : SV_Target {
 }
 )HLSL";
 
+// Driver-independent GPU BGRA (RGB Full 0..255) -> NV12 (BT.709 Studio Range Y=16..235, UV=16..240) shader.
+// Eliminates WDDM driver bugs (e.g. legacy AMD GCN / virtual display adapters) where ID3D11VideoProcessor
+// ignores DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709 and outputs full-range Y=0..255, clipping light-gray
+// web UI borders (#E5E7EB..#F5F5F5) to pure white on studio-range H.264/HEVC decode.
+constexpr const char* kBgraToNv12Hlsl = R"HLSL(
+Texture2D<float4> tSrc : register(t0);
+SamplerState sLinear : register(s0);
+struct VSOut {
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+VSOut VSMain(uint vid : SV_VertexID) {
+    float2 uv = float2((vid & 1u) ? 1.0 : 0.0, (vid & 2u) ? 1.0 : 0.0);
+    VSOut o;
+    o.pos = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    o.uv = uv;
+    return o;
+}
+float4 PSMainY(VSOut inp) : SV_Target {
+    float3 rgb = saturate(tSrc.Sample(sLinear, inp.uv).rgb);
+    // Exact ITU-R BT.709 studio luma: 16/255 + (219/255) * (0.2126*R + 0.7152*G + 0.0722*B)
+    float y = (16.0 / 255.0) + dot(rgb, float3(0.18258588, 0.61423059, 0.06200706));
+    y = clamp(y, 16.0 / 255.0, 235.0 / 255.0);
+    return float4(y, 0.0, 0.0, 1.0);
+}
+float4 PSMainUV(VSOut inp) : SV_Target {
+    float3 rgb = saturate(tSrc.Sample(sLinear, inp.uv).rgb);
+    // Exact ITU-R BT.709 studio chroma: 128/255 +/- (112/255) -> [16/255, 240/255]
+    float u = (128.0 / 255.0) + dot(rgb, float3(-0.10064373, -0.33857205, 0.43921569));
+    float v = (128.0 / 255.0) + dot(rgb, float3(0.43921569, -0.39894216, -0.04027352));
+    u = clamp(u, 16.0 / 255.0, 240.0 / 255.0);
+    v = clamp(v, 16.0 / 255.0, 240.0 / 255.0);
+    return float4(u, v, 0.0, 1.0);
+}
+)HLSL";
+
 struct alignas(16) CursorConstants {
     int32_t cursorOriginX;
     int32_t cursorOriginY;
@@ -347,7 +383,8 @@ void emitStatusEvent(
     const char* eventName,
     const std::string& encoderName,
     const CaptureConfig& cfg,
-    const std::string& resolvedDisplayId
+    const std::string& resolvedDisplayId,
+    const char* converterName = nullptr
 ) {
     std::ostringstream oss;
     oss << "{\"event\":\"" << eventName
@@ -357,7 +394,11 @@ void emitStatusEvent(
         << ",\"height\":" << cfg.height
         << ",\"fps\":" << cfg.fps
         << ",\"kbps\":" << cfg.kbps
-        << ",\"displayId\":\"" << jsonEscape(resolvedDisplayId) << "\"}";
+        << ",\"displayId\":\"" << jsonEscape(resolvedDisplayId) << "\"";
+    if (converterName && *converterName) {
+        oss << ",\"converter\":\"" << jsonEscape(converterName) << "\"";
+    }
+    oss << "}";
     emitStderrLine(oss.str());
 }
 
@@ -1703,7 +1744,7 @@ public:
             return 1;
         }
 
-        emitStatusEvent("ready", encoder_.encoderName(), config_, resolvedDisplayId_);
+        emitStatusEvent("ready", encoder_.encoderName(), config_, resolvedDisplayId_, activeConverterName());
 
         int64_t sampleTimeHns = 0;
         const auto startClock = std::chrono::steady_clock::now();
@@ -1745,7 +1786,7 @@ public:
                 } else {
                     encoder_.updateBitrate(config_.kbps);
                 }
-                emitStatusEvent("reconfigured", encoder_.encoderName(), config_, resolvedDisplayId_);
+                emitStatusEvent("reconfigured", encoder_.encoderName(), config_, resolvedDisplayId_, activeConverterName());
             }
 
             // Drain any asynchronous MFT outputs that completed while waiting
@@ -2023,6 +2064,7 @@ private:
         UINT deskH = static_cast<UINT>(std::max<LONG>(2, deskRect_.bottom - deskRect_.top));
 
         initGpuCursorPipeline();
+        initHlslNv12Pipeline();
 
         hr = recreateDuplication();
         if (FAILED(hr)) return hr;
@@ -2267,6 +2309,132 @@ private:
         gpuCursorReady_ = true;
     }
 
+    void initHlslNv12Pipeline() {
+        hlslNv12Ready_ = false;
+        nv12Vs_.Reset();
+        nv12YPs_.Reset();
+        nv12UvPs_.Reset();
+        nv12Sampler_.Reset();
+        nv12RasterState_.Reset();
+        if (!device_) return;
+
+        ComPtr<ID3DBlob> vsBlob;
+        ComPtr<ID3DBlob> yPsBlob;
+        ComPtr<ID3DBlob> uvPsBlob;
+        const size_t hlslLen = std::strlen(kBgraToNv12Hlsl);
+        if (FAILED(D3DCompile(
+                kBgraToNv12Hlsl, hlslLen, nullptr, nullptr, nullptr,
+                "VSMain", "vs_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                vsBlob.GetAddressOf(), nullptr))) {
+            return;
+        }
+        if (FAILED(D3DCompile(
+                kBgraToNv12Hlsl, hlslLen, nullptr, nullptr, nullptr,
+                "PSMainY", "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                yPsBlob.GetAddressOf(), nullptr))) {
+            return;
+        }
+        if (FAILED(D3DCompile(
+                kBgraToNv12Hlsl, hlslLen, nullptr, nullptr, nullptr,
+                "PSMainUV", "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                uvPsBlob.GetAddressOf(), nullptr))) {
+            return;
+        }
+
+        if (FAILED(device_->CreateVertexShader(
+                vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, nv12Vs_.GetAddressOf()))) {
+            return;
+        }
+        if (FAILED(device_->CreatePixelShader(
+                yPsBlob->GetBufferPointer(), yPsBlob->GetBufferSize(), nullptr, nv12YPs_.GetAddressOf()))) {
+            return;
+        }
+        if (FAILED(device_->CreatePixelShader(
+                uvPsBlob->GetBufferPointer(), uvPsBlob->GetBufferSize(), nullptr, nv12UvPs_.GetAddressOf()))) {
+            return;
+        }
+
+        D3D11_SAMPLER_DESC sDesc = {};
+        sDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        sDesc.MinLOD = 0.0f;
+        sDesc.MaxLOD = D3D11_FLOAT32_MAX;
+        if (FAILED(device_->CreateSamplerState(&sDesc, nv12Sampler_.GetAddressOf()))) {
+            return;
+        }
+
+        D3D11_RASTERIZER_DESC rDesc = {};
+        rDesc.FillMode = D3D11_FILL_SOLID;
+        rDesc.CullMode = D3D11_CULL_NONE;
+        rDesc.DepthClipEnable = FALSE;
+        rDesc.ScissorEnable = FALSE;
+        if (FAILED(device_->CreateRasterizerState(&rDesc, nv12RasterState_.GetAddressOf()))) {
+            return;
+        }
+
+        hlslNv12Ready_ = true;
+    }
+
+    const char* activeConverterName() const {
+        const bool hasSrcSrv = (cachedBgraSrv_ != nullptr);
+        if (hlslDirectNv12Ready_ && hasSrcSrv) return "hlsl-nv12";
+        if (!encoder_.usesDxgiSurfaces() && hlslPlanarReady_ && hasSrcSrv) return "hlsl-planar";
+        if (useHardwareVideoProcessor_) return "d3d11-vp";
+        if (hlslPlanarReady_ && hasSrcSrv) return "hlsl-planar";
+        return "cpu-nv12";
+    }
+
+    void renderHlslBgraToYuvPlanes(
+        ID3D11ShaderResourceView* srcSrv,
+        ID3D11RenderTargetView* yRtv,
+        ID3D11RenderTargetView* uvRtv
+    ) {
+        ID3D11SamplerState* sampler = nv12Sampler_.Get();
+        context_->IASetInputLayout(nullptr);
+        context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        context_->VSSetShader(nv12Vs_.Get(), nullptr, 0);
+        context_->PSSetShaderResources(0, 1, &srcSrv);
+        context_->PSSetSamplers(0, 1, &sampler);
+        context_->RSSetState(nv12RasterState_.Get());
+        context_->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+        context_->OMSetDepthStencilState(nullptr, 0);
+
+        // Pass 1: Full-resolution Y (luminance) plane in exact BT.709 Studio Range [16..235]
+        D3D11_VIEWPORT vpY = {};
+        vpY.TopLeftX = 0.0f;
+        vpY.TopLeftY = 0.0f;
+        vpY.Width = static_cast<FLOAT>(config_.width);
+        vpY.Height = static_cast<FLOAT>(config_.height);
+        vpY.MinDepth = 0.0f;
+        vpY.MaxDepth = 1.0f;
+        context_->RSSetViewports(1, &vpY);
+        context_->PSSetShader(nv12YPs_.Get(), nullptr, 0);
+        context_->OMSetRenderTargets(1, &yRtv, nullptr);
+        context_->Draw(4, 0);
+
+        // Pass 2: Half-resolution interleaved UV (chrominance) plane in exact BT.709 Studio Range [16..240]
+        D3D11_VIEWPORT vpUv = {};
+        vpUv.TopLeftX = 0.0f;
+        vpUv.TopLeftY = 0.0f;
+        vpUv.Width = static_cast<FLOAT>(config_.width / 2u);
+        vpUv.Height = static_cast<FLOAT>(config_.height / 2u);
+        vpUv.MinDepth = 0.0f;
+        vpUv.MaxDepth = 1.0f;
+        context_->RSSetViewports(1, &vpUv);
+        context_->PSSetShader(nv12UvPs_.Get(), nullptr, 0);
+        context_->OMSetRenderTargets(1, &uvRtv, nullptr);
+        context_->Draw(4, 0);
+
+        // Unbind RTV and SRV immediately to avoid D3D11 resource state hazards on next frame / HW encode
+        ID3D11RenderTargetView* nullRtv = nullptr;
+        ID3D11ShaderResourceView* nullSrv = nullptr;
+        context_->OMSetRenderTargets(1, &nullRtv, nullptr);
+        context_->PSSetShaderResources(0, 1, &nullSrv);
+    }
+
     bool uploadCursorTextureIfDirty(uint32_t shapeW, uint32_t shapeH) {
         if (!cursorShapeDirty_) return true;
         if (!cursorShapeTex_ || cursorShapeBuf_.empty()) return false;
@@ -2330,6 +2498,7 @@ private:
             cachedBgraSrv_.Reset();
             compositedBgraTex_.Reset();
             compositedBgraRtv_.Reset();
+            compositedBgraSrv_.Reset();
         }
         vpInputViewClean_.Reset();
         vpInputViewComposited_.Reset();
@@ -2338,11 +2507,23 @@ private:
         videoContext_.Reset();
         videoDevice_.Reset();
         stagingNv12Tex_.Reset();
+        stagingYTex_.Reset();
+        stagingUvTex_.Reset();
         stagingBgraTex_.Reset();
+        hlslYRtv_.Reset();
+        hlslYTex_.Reset();
+        hlslUvRtv_.Reset();
+        hlslUvTex_.Reset();
         for (uint32_t i = 0; i < kNv12PoolSize; ++i) {
-            nv12Pool_[i].Reset();
+            nv12YRtvs_[i].Reset();
+            nv12UvRtvs_[i].Reset();
             vpOutputViews_[i].Reset();
+            nv12Pool_[i].Reset();
+            nv12BaseRefCount_[i] = 0;
         }
+        hlslDirectNv12Ready_ = false;
+        hlslPlanarReady_ = false;
+        useHardwareVideoProcessor_ = false;
 
         HRESULT hr = S_OK;
         if (!cachedBgraTex_) {
@@ -2361,7 +2542,7 @@ private:
             if (FAILED(hr)) return hr;
         }
         if (!compositedBgraTex_) {
-            // Desktop + hardware cursor composited GPU texture fed to ID3D11VideoProcessor
+            // Desktop + hardware cursor composited GPU texture fed to HLSL / ID3D11VideoProcessor
             D3D11_TEXTURE2D_DESC compDesc = {};
             compDesc.Width = srcWidth_;
             compDesc.Height = srcHeight_;
@@ -2381,6 +2562,9 @@ private:
         if (compositedBgraTex_ && !compositedBgraRtv_) {
             device_->CreateRenderTargetView(compositedBgraTex_.Get(), nullptr, compositedBgraRtv_.GetAddressOf());
         }
+        if (compositedBgraTex_ && !compositedBgraSrv_) {
+            device_->CreateShaderResourceView(compositedBgraTex_.Get(), nullptr, compositedBgraSrv_.GetAddressOf());
+        }
         if (!gpuCursorReady_ && !cursorPatchStagingTex_) {
             // Tiny 256x256 staging texture used only as CPU fallback if D3DCompile shader init fails
             D3D11_TEXTURE2D_DESC patchDesc = {};
@@ -2395,9 +2579,98 @@ private:
             device_->CreateTexture2D(&patchDesc, nullptr, cursorPatchStagingTex_.GetAddressOf());
         }
 
-        // Try hardware ID3D11VideoProcessor (zero-copy GPU BGRA -> NV12 + scaling)
-        useHardwareVideoProcessor_ = false;
-        if (SUCCEEDED(device_.As(&videoDevice_)) && SUCCEEDED(context_.As(&videoContext_))) {
+        // Tier 1 (Preferred): Zero-copy GPU HLSL BGRA -> NV12 directly onto DXGI_FORMAT_NV12 planar RTVs.
+        // Guarantees mathematically exact BT.709 Studio Range (Y=16..235, UV=16..240) across ALL GPU drivers
+        // without relying on driver-specific ID3D11VideoProcessor color-space implementations.
+        if (hlslNv12Ready_ && cachedBgraSrv_ && compositedBgraSrv_) {
+            D3D11_TEXTURE2D_DESC nv12Desc = {};
+            nv12Desc.Width = config_.width;
+            nv12Desc.Height = config_.height;
+            nv12Desc.MipLevels = 1;
+            nv12Desc.ArraySize = 1;
+            nv12Desc.Format = DXGI_FORMAT_NV12;
+            nv12Desc.SampleDesc.Count = 1;
+            nv12Desc.Usage = D3D11_USAGE_DEFAULT;
+            nv12Desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+
+            D3D11_RENDER_TARGET_VIEW_DESC yRtvDesc = {};
+            yRtvDesc.Format = DXGI_FORMAT_R8_UNORM;
+            yRtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+            yRtvDesc.Texture2D.MipSlice = 0;
+
+            D3D11_RENDER_TARGET_VIEW_DESC uvRtvDesc = {};
+            uvRtvDesc.Format = DXGI_FORMAT_R8G8_UNORM;
+            uvRtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+            uvRtvDesc.Texture2D.MipSlice = 0;
+
+            bool directPoolOk = true;
+            for (uint32_t i = 0; i < kNv12PoolSize; ++i) {
+                HRESULT hrTex = device_->CreateTexture2D(&nv12Desc, nullptr, nv12Pool_[i].GetAddressOf());
+                if (FAILED(hrTex)) {
+                    nv12Desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                    hrTex = device_->CreateTexture2D(&nv12Desc, nullptr, nv12Pool_[i].GetAddressOf());
+                }
+                if (FAILED(hrTex) ||
+                    FAILED(device_->CreateRenderTargetView(nv12Pool_[i].Get(), &yRtvDesc, nv12YRtvs_[i].GetAddressOf())) ||
+                    FAILED(device_->CreateRenderTargetView(nv12Pool_[i].Get(), &uvRtvDesc, nv12UvRtvs_[i].GetAddressOf()))) {
+                    directPoolOk = false;
+                    break;
+                }
+                nv12BaseRefCount_[i] = getComRefCount(nv12Pool_[i].Get());
+            }
+
+            if (directPoolOk) {
+                hlslDirectNv12Ready_ = true;
+            } else {
+                for (uint32_t i = 0; i < kNv12PoolSize; ++i) {
+                    nv12YRtvs_[i].Reset();
+                    nv12UvRtvs_[i].Reset();
+                    nv12Pool_[i].Reset();
+                    nv12BaseRefCount_[i] = 0;
+                }
+            }
+        }
+
+        // Tier 2: Standalone GPU R8_UNORM (Y) + R8G8_UNORM (UV) HLSL render targets.
+        // Works on 100% of D3D11_FEATURE_LEVEL_10_1+ GPUs (including legacy AMD GCN / virtual displays that
+        // reject CreateRenderTargetView on DXGI_FORMAT_NV12) and feeds software MFTs exact studio-range NV12.
+        if (!hlslDirectNv12Ready_ && hlslNv12Ready_ && cachedBgraSrv_ && compositedBgraSrv_) {
+            D3D11_TEXTURE2D_DESC yDesc = {};
+            yDesc.Width = config_.width;
+            yDesc.Height = config_.height;
+            yDesc.MipLevels = 1;
+            yDesc.ArraySize = 1;
+            yDesc.Format = DXGI_FORMAT_R8_UNORM;
+            yDesc.SampleDesc.Count = 1;
+            yDesc.Usage = D3D11_USAGE_DEFAULT;
+            yDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+            D3D11_TEXTURE2D_DESC uvDesc = {};
+            uvDesc.Width = config_.width / 2u;
+            uvDesc.Height = config_.height / 2u;
+            uvDesc.MipLevels = 1;
+            uvDesc.ArraySize = 1;
+            uvDesc.Format = DXGI_FORMAT_R8G8_UNORM;
+            uvDesc.SampleDesc.Count = 1;
+            uvDesc.Usage = D3D11_USAGE_DEFAULT;
+            uvDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+            if (SUCCEEDED(device_->CreateTexture2D(&yDesc, nullptr, hlslYTex_.GetAddressOf())) &&
+                SUCCEEDED(device_->CreateRenderTargetView(hlslYTex_.Get(), nullptr, hlslYRtv_.GetAddressOf())) &&
+                SUCCEEDED(device_->CreateTexture2D(&uvDesc, nullptr, hlslUvTex_.GetAddressOf())) &&
+                SUCCEEDED(device_->CreateRenderTargetView(hlslUvTex_.Get(), nullptr, hlslUvRtv_.GetAddressOf()))) {
+                hlslPlanarReady_ = true;
+            } else {
+                hlslYRtv_.Reset();
+                hlslYTex_.Reset();
+                hlslUvRtv_.Reset();
+                hlslUvTex_.Reset();
+            }
+        }
+
+        // Tier 3 (Fallback): Hardware ID3D11VideoProcessor (only needed if Tier 1 direct NV12 RTVs failed,
+        // e.g. for zero-copy HW DXGI encoders on a driver lacking NV12 RTV support, or if HLSL failed).
+        if (!hlslDirectNv12Ready_ && SUCCEEDED(device_.As(&videoDevice_)) && SUCCEEDED(context_.As(&videoContext_))) {
             D3D11_VIDEO_PROCESSOR_CONTENT_DESC contentDesc = {};
             contentDesc.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
             contentDesc.InputFrameRate = {config_.fps, 1};
@@ -2438,8 +2711,6 @@ private:
                 videoContext_->VideoProcessorSetOutputColorSpace(videoProcessor_.Get(), &outCs);
 
                 // Prefer D3D11.1 DXGI_COLOR_SPACE_TYPE API (exact RGB Full 0..255 -> YCbCr Studio 16..235 BT.709).
-                // Legacy VideoProcessorSetOutputColorSpace is ignored by several WDDM drivers, causing full-range
-                // Y=235..255 pixels (#EBEBEB..#FFFFFF light-gray UI borders) to hard-clip to pure #FFFFFF on decode!
                 ComPtr<ID3D11VideoContext1> videoContext1;
                 if (SUCCEEDED(videoContext_.As(&videoContext1)) && videoContext1) {
                     videoContext1->VideoProcessorSetStreamColorSpace1(
@@ -2510,7 +2781,7 @@ private:
             }
         }
 
-        if (!useHardwareVideoProcessor_) {
+        if (!hlslDirectNv12Ready_ && !hlslPlanarReady_ && !useHardwareVideoProcessor_) {
             // Fallback staging BGRA texture for CPU BT.709 BGRA -> NV12 conversion
             D3D11_TEXTURE2D_DESC stagingDesc = {};
             stagingDesc.Width = srcWidth_;
@@ -2532,18 +2803,49 @@ private:
     }
 
     HRESULT createStagingNv12Texture() {
-        if (!useHardwareVideoProcessor_) return S_OK;
         stagingNv12Tex_.Reset();
-        D3D11_TEXTURE2D_DESC stDesc = {};
-        stDesc.Width = config_.width;
-        stDesc.Height = config_.height;
-        stDesc.MipLevels = 1;
-        stDesc.ArraySize = 1;
-        stDesc.Format = DXGI_FORMAT_NV12;
-        stDesc.SampleDesc.Count = 1;
-        stDesc.Usage = D3D11_USAGE_STAGING;
-        stDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        return device_->CreateTexture2D(&stDesc, nullptr, stagingNv12Tex_.GetAddressOf());
+        stagingYTex_.Reset();
+        stagingUvTex_.Reset();
+
+        if (hlslDirectNv12Ready_ || (!hlslPlanarReady_ && useHardwareVideoProcessor_)) {
+            D3D11_TEXTURE2D_DESC stDesc = {};
+            stDesc.Width = config_.width;
+            stDesc.Height = config_.height;
+            stDesc.MipLevels = 1;
+            stDesc.ArraySize = 1;
+            stDesc.Format = DXGI_FORMAT_NV12;
+            stDesc.SampleDesc.Count = 1;
+            stDesc.Usage = D3D11_USAGE_STAGING;
+            stDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            return device_->CreateTexture2D(&stDesc, nullptr, stagingNv12Tex_.GetAddressOf());
+        }
+
+        if (hlslPlanarReady_) {
+            D3D11_TEXTURE2D_DESC stYDesc = {};
+            stYDesc.Width = config_.width;
+            stYDesc.Height = config_.height;
+            stYDesc.MipLevels = 1;
+            stYDesc.ArraySize = 1;
+            stYDesc.Format = DXGI_FORMAT_R8_UNORM;
+            stYDesc.SampleDesc.Count = 1;
+            stYDesc.Usage = D3D11_USAGE_STAGING;
+            stYDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            HRESULT hrY = device_->CreateTexture2D(&stYDesc, nullptr, stagingYTex_.GetAddressOf());
+            if (FAILED(hrY)) return hrY;
+
+            D3D11_TEXTURE2D_DESC stUvDesc = {};
+            stUvDesc.Width = config_.width / 2u;
+            stUvDesc.Height = config_.height / 2u;
+            stUvDesc.MipLevels = 1;
+            stUvDesc.ArraySize = 1;
+            stUvDesc.Format = DXGI_FORMAT_R8G8_UNORM;
+            stUvDesc.SampleDesc.Count = 1;
+            stUvDesc.Usage = D3D11_USAGE_STAGING;
+            stUvDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            return device_->CreateTexture2D(&stUvDesc, nullptr, stagingUvTex_.GetAddressOf());
+        }
+
+        return S_OK;
     }
 
     // Composites the DXGI hardware cursor onto compositedBgraTex_ on the GPU with ZERO CPU readback.
@@ -2787,21 +3089,32 @@ private:
         sample->SetSampleTime(sampleTimeHns);
         sample->SetSampleDuration(durationHns);
 
-        if (useHardwareVideoProcessor_) {
-            D3D11_VIDEO_PROCESSOR_STREAM stream = {};
-            stream.Enable = TRUE;
-            stream.OutputIndex = 0;
-            stream.InputFrameOrField = 0;
-            stream.pInputSurface = hasCompositedCursor ? vpInputViewComposited_.Get() : vpInputViewClean_.Get();
+        ID3D11ShaderResourceView* srcSrv =
+            hasCompositedCursor ? compositedBgraSrv_.Get() : cachedBgraSrv_.Get();
 
-            hr = videoContext_->VideoProcessorBlt(
-                videoProcessor_.Get(),
-                vpOutputViews_[poolIdx].Get(),
-                0,
-                1,
-                &stream
-            );
-            if (FAILED(hr)) return hr;
+        // Tier 1 (Direct GPU HLSL -> NV12) or Tier 3 (ID3D11VideoProcessor -> NV12)
+        const bool useDirectHlsl = hlslDirectNv12Ready_ && (srcSrv != nullptr);
+        const bool usePlanarHlsl = (!useDirectHlsl) && (!encoder_.usesDxgiSurfaces()) && hlslPlanarReady_ && (srcSrv != nullptr);
+
+        if (useDirectHlsl || (!usePlanarHlsl && useHardwareVideoProcessor_)) {
+            if (useDirectHlsl) {
+                renderHlslBgraToYuvPlanes(srcSrv, nv12YRtvs_[poolIdx].Get(), nv12UvRtvs_[poolIdx].Get());
+            } else {
+                D3D11_VIDEO_PROCESSOR_STREAM stream = {};
+                stream.Enable = TRUE;
+                stream.OutputIndex = 0;
+                stream.InputFrameOrField = 0;
+                stream.pInputSurface = hasCompositedCursor ? vpInputViewComposited_.Get() : vpInputViewClean_.Get();
+
+                hr = videoContext_->VideoProcessorBlt(
+                    videoProcessor_.Get(),
+                    vpOutputViews_[poolIdx].Get(),
+                    0,
+                    1,
+                    &stream
+                );
+                if (FAILED(hr)) return hr;
+            }
 
             if (encoder_.usesDxgiSurfaces()) {
                 // Zero-copy GPU path: wrap NV12 ID3D11Texture2D directly as DXGI MediaBuffer
@@ -2830,7 +3143,7 @@ private:
                 return S_OK;
             }
 
-            // Software MFT fallback with GPU VideoProcessor conversion
+            // Software MFT path with GPU-converted NV12 staging readback
             if (!stagingNv12Tex_) {
                 hr = createStagingNv12Texture();
                 if (FAILED(hr)) return hr;
@@ -2870,7 +3183,69 @@ private:
             return S_OK;
         }
 
-        // Pure CPU BGRA -> NV12 fallback (only if GPU lacks ID3D11VideoProcessor)
+        // Tier 2: Standalone GPU R8_UNORM (Y) + R8G8_UNORM (UV) HLSL conversion for software MFTs
+        // (guaranteed studio-range BT.709 even on legacy GPUs that reject NV12 RTVs and ignore VP color space)
+        if (hlslPlanarReady_ && srcSrv != nullptr) {
+            renderHlslBgraToYuvPlanes(srcSrv, hlslYRtv_.Get(), hlslUvRtv_.Get());
+
+            if (!stagingYTex_ || !stagingUvTex_) {
+                hr = createStagingNv12Texture();
+                if (FAILED(hr)) return hr;
+            }
+            context_->CopyResource(stagingYTex_.Get(), hlslYTex_.Get());
+            context_->CopyResource(stagingUvTex_.Get(), hlslUvTex_.Get());
+
+            D3D11_MAPPED_SUBRESOURCE mapY = {};
+            hr = context_->Map(stagingYTex_.Get(), 0, D3D11_MAP_READ, 0, &mapY);
+            if (FAILED(hr)) return hr;
+
+            D3D11_MAPPED_SUBRESOURCE mapUv = {};
+            hr = context_->Map(stagingUvTex_.Get(), 0, D3D11_MAP_READ, 0, &mapUv);
+            if (FAILED(hr)) {
+                context_->Unmap(stagingYTex_.Get(), 0);
+                return hr;
+            }
+
+            const DWORD yBytes = config_.width * config_.height;
+            const DWORD uvBytes = config_.width * (config_.height / 2u);
+            const DWORD nv12Bytes = yBytes + uvBytes;
+            ComPtr<IMFMediaBuffer> memBuf;
+            hr = MFCreateMemoryBuffer(nv12Bytes, memBuf.GetAddressOf());
+            if (SUCCEEDED(hr)) {
+                BYTE* dst = nullptr;
+                if (SUCCEEDED(memBuf->Lock(&dst, nullptr, nullptr))) {
+                    const uint8_t* srcY = static_cast<const uint8_t*>(mapY.pData);
+                    if (mapY.RowPitch == config_.width) {
+                        std::memcpy(dst, srcY, yBytes);
+                    } else {
+                        for (uint32_t y = 0; y < config_.height; ++y) {
+                            std::memcpy(dst + y * config_.width, srcY + y * mapY.RowPitch, config_.width);
+                        }
+                    }
+
+                    uint8_t* dstUV = dst + yBytes;
+                    const uint8_t* srcUV = static_cast<const uint8_t*>(mapUv.pData);
+                    if (mapUv.RowPitch == config_.width) {
+                        std::memcpy(dstUV, srcUV, uvBytes);
+                    } else {
+                        for (uint32_t y = 0; y < config_.height / 2u; ++y) {
+                            std::memcpy(dstUV + y * config_.width, srcUV + y * mapUv.RowPitch, config_.width);
+                        }
+                    }
+
+                    memBuf->Unlock();
+                    memBuf->SetCurrentLength(nv12Bytes);
+                    sample->AddBuffer(memBuf.Get());
+                }
+            }
+            context_->Unmap(stagingUvTex_.Get(), 0);
+            context_->Unmap(stagingYTex_.Get(), 0);
+            if (FAILED(hr)) return hr;
+            outSample = sample;
+            return S_OK;
+        }
+
+        // Pure CPU BGRA -> NV12 fallback (exact BT.709 16..235 studio range)
         context_->CopyResource(
             stagingBgraTex_.Get(),
             hasCompositedCursor ? compositedBgraTex_.Get() : cachedBgraTex_.Get()
@@ -3141,7 +3516,7 @@ private:
             }
         }
 
-        emitStatusEvent("reconfigured", encoder_.encoderName(), config_, resolvedDisplayId_);
+        emitStatusEvent("reconfigured", encoder_.encoderName(), config_, resolvedDisplayId_, activeConverterName());
     }
 
     void teardownAll() {
@@ -3151,11 +3526,25 @@ private:
         vpInputViewClean_.Reset();
         vpInputViewComposited_.Reset();
         for (uint32_t i = 0; i < kNv12PoolSize; ++i) {
+            nv12YRtvs_[i].Reset();
+            nv12UvRtvs_[i].Reset();
             vpOutputViews_[i].Reset();
             nv12Pool_[i].Reset();
+            nv12BaseRefCount_[i] = 0;
         }
+        hlslYRtv_.Reset();
+        hlslYTex_.Reset();
+        hlslUvRtv_.Reset();
+        hlslUvTex_.Reset();
         stagingNv12Tex_.Reset();
+        stagingYTex_.Reset();
+        stagingUvTex_.Reset();
         stagingBgraTex_.Reset();
+        nv12RasterState_.Reset();
+        nv12Sampler_.Reset();
+        nv12UvPs_.Reset();
+        nv12YPs_.Reset();
+        nv12Vs_.Reset();
         cursorPatchStagingTex_.Reset();
         cursorShapeSrv_.Reset();
         cursorShapeTex_.Reset();
@@ -3164,6 +3553,7 @@ private:
         cursorPs_.Reset();
         cursorVs_.Reset();
         cachedBgraSrv_.Reset();
+        compositedBgraSrv_.Reset();
         compositedBgraRtv_.Reset();
         compositedBgraTex_.Reset();
         cachedBgraTex_.Reset();
@@ -3175,6 +3565,10 @@ private:
         device_.Reset();
         output_.Reset();
         adapter_.Reset();
+        hlslNv12Ready_ = false;
+        hlslDirectNv12Ready_ = false;
+        hlslPlanarReady_ = false;
+        useHardwareVideoProcessor_ = false;
         hasCachedDesktopFrame_ = false;
         hasPendingUnencodedFrame_ = false;
         needsStaticRefine_ = false;
@@ -3196,6 +3590,9 @@ private:
     RECT deskRect_{0, 0, 1920, 1080};
     UINT srcWidth_ = 1920;
     UINT srcHeight_ = 1080;
+    bool hlslNv12Ready_ = false;
+    bool hlslDirectNv12Ready_ = false;
+    bool hlslPlanarReady_ = false;
     bool useHardwareVideoProcessor_ = false;
     bool hasCachedDesktopFrame_ = false;
     bool hasEncodedAtLeastOne_ = false;
@@ -3227,6 +3624,7 @@ private:
     ComPtr<ID3D11ShaderResourceView> cachedBgraSrv_;
     ComPtr<ID3D11Texture2D> compositedBgraTex_;
     ComPtr<ID3D11RenderTargetView> compositedBgraRtv_;
+    ComPtr<ID3D11ShaderResourceView> compositedBgraSrv_;
     ComPtr<ID3D11Texture2D> cursorPatchStagingTex_;
     ComPtr<ID3D11VertexShader> cursorVs_;
     ComPtr<ID3D11PixelShader> cursorPs_;
@@ -3234,9 +3632,20 @@ private:
     ComPtr<ID3D11Buffer> cursorConstBuf_;
     ComPtr<ID3D11Texture2D> cursorShapeTex_;
     ComPtr<ID3D11ShaderResourceView> cursorShapeSrv_;
+    ComPtr<ID3D11VertexShader> nv12Vs_;
+    ComPtr<ID3D11PixelShader> nv12YPs_;
+    ComPtr<ID3D11PixelShader> nv12UvPs_;
+    ComPtr<ID3D11SamplerState> nv12Sampler_;
+    ComPtr<ID3D11RasterizerState> nv12RasterState_;
+    ComPtr<ID3D11Texture2D> hlslYTex_;
+    ComPtr<ID3D11RenderTargetView> hlslYRtv_;
+    ComPtr<ID3D11Texture2D> hlslUvTex_;
+    ComPtr<ID3D11RenderTargetView> hlslUvRtv_;
     ComPtr<ID3D11VideoProcessorInputView> vpInputViewClean_;
     ComPtr<ID3D11VideoProcessorInputView> vpInputViewComposited_;
     ComPtr<ID3D11Texture2D> nv12Pool_[kNv12PoolSize];
+    ComPtr<ID3D11RenderTargetView> nv12YRtvs_[kNv12PoolSize];
+    ComPtr<ID3D11RenderTargetView> nv12UvRtvs_[kNv12PoolSize];
     ComPtr<ID3D11VideoProcessorOutputView> vpOutputViews_[kNv12PoolSize];
     ULONG nv12BaseRefCount_[kNv12PoolSize] = {};
     struct SwEncodeItem {
@@ -3254,6 +3663,8 @@ private:
     std::thread swEncThread_;
 
     ComPtr<ID3D11Texture2D> stagingNv12Tex_;
+    ComPtr<ID3D11Texture2D> stagingYTex_;
+    ComPtr<ID3D11Texture2D> stagingUvTex_;
     ComPtr<ID3D11Texture2D> stagingBgraTex_;
 };
 

@@ -832,7 +832,14 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
     // GOP-safe MFV1Writer queue (never evict a middle P-frame leaving orphaned deltas) + macOS static refine uses P-frame
     expect(winCaptureSrc).toContain("kMaxQueuedFrames = 16");
     expect(winCaptureSrc).toContain("droppingUntilKeyframe_");
-    // Studio-range BT.709 color conversion via D3D11.1 DXGI_COLOR_SPACE_TYPE prevents white/light-gray UI border clipping
+    // Driver-independent GPU HLSL BT.709 Studio Range (Y=16..235, UV=16..240) prevents white/light-gray UI border clipping
+    expect(winCaptureSrc).toContain("kBgraToNv12Hlsl");
+    expect(winCaptureSrc).toContain("PSMainY");
+    expect(winCaptureSrc).toContain("PSMainUV");
+    expect(winCaptureSrc).toContain("DXGI_FORMAT_R8_UNORM");
+    expect(winCaptureSrc).toContain("DXGI_FORMAT_R8G8_UNORM");
+    expect(winCaptureSrc).toContain("float3(0.18258588, 0.61423059, 0.06200706)");
+    expect(winCaptureSrc).toContain("clamp(y, 16.0 / 255.0, 235.0 / 255.0)");
     expect(winCaptureSrc).toContain("DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709");
     expect(winCaptureSrc).toContain("DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709");
     expect(winCaptureSrc).toContain("outCs.RGB_Range = 1;");

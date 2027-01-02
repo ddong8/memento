@@ -713,6 +713,33 @@ describe("RemoteDesktopViewer", () => {
     });
     expect(container.querySelector('[data-testid="rd-toolbar-expanded"]')).toBeTruthy();
 
+    // Explicit 1-click minimize button immediately collapses toolbar without waiting 4s
+    const collapseBtn = container.querySelector('[data-testid="rd-toolbar-collapse-btn"]') as HTMLButtonElement | null;
+    expect(collapseBtn).toBeTruthy();
+    await act(async () => {
+      collapseBtn!.click();
+    });
+    expect(container.querySelector('[data-testid="rd-toolbar-pill"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="rd-toolbar-expanded"]')).toBeNull();
+
+    // Hovering minimized edge pill does NOT unexpectedly explode toolbar over browser tabs
+    const minimizedPill = container.querySelector('[data-testid="rd-toolbar-pill"]') as HTMLButtonElement;
+    await act(async () => {
+      minimizedPill.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="rd-toolbar-pill"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="rd-toolbar-expanded"]')).toBeNull();
+
+    // Dragging minimized edge pill horizontally repositions it along top edge and persists to localStorage
+    await act(async () => {
+      minimizedPill.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 640 }));
+      minimizedPill.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, pointerId: 1, clientX: 896 }));
+      minimizedPill.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 1, clientX: 896 }));
+    });
+    const pillWrapper = minimizedPill.parentElement as HTMLElement;
+    expect(pillWrapper.style.left).not.toBe("50%");
+    expect(window.localStorage.getItem("memento_rd_toolbar_pill_x_v1")).toBeTruthy();
+
     vi.useRealTimers();
   });
 

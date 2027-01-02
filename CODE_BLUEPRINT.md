@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `97ceb05e` · Updated: `2027-01-02`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `437c1520` · Updated: `2027-01-02`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L815-L832 |
 | 9. Recent Architectural Evolutions | L834-L839 |
 | 10. Key Environment Variables & Configuration | L841-L853 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L855-L863 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L855-L862 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -860,7 +860,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `f5599e04` fix(remote-desktop): Windows 采集端改用 GPU HLSL 精确 BT.709 限幅色域转换绕过驱动忽略限幅参数导致的浅灰边框发白问 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
-- `dd9bc73c` fix(remote-desktop): 修复 Windows 远控色彩范围全幅输出未标记导致浅灰边框过曝变白问题并统一 BT.709 限幅色彩空间 (v1.0 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

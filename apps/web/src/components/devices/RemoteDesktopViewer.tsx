@@ -337,10 +337,18 @@ interface ViewerCopy {
   moreActions: string;
   quickControlsSection: string;
   securitySection: string;
+  inputAndCursorSection: string;
   fullscreenEnter: string;
   fullscreenExit: string;
   touchBarToggle: string;
   expandToolbar: string;
+  collapseToolbar: string;
+  dragToolbarHint: string;
+  qualityAutoDesc: string;
+  qualitySmoothDesc: string;
+  qualityHdDesc: string;
+  qualityUltraDesc: string;
+  onlineSwitchHint: string;
   collapseTouchBar: string;
   expandTouchBar: string;
   touchKeyboard: string;
@@ -515,10 +523,18 @@ const ZH_COPY: ViewerCopy = {
   moreActions: "更多功能",
   quickControlsSection: "控制与视图",
   securitySection: "画面与安全",
+  inputAndCursorSection: "输入与光标",
   fullscreenEnter: "进入全屏",
   fullscreenExit: "退出全屏",
   touchBarToggle: "切换触屏快捷栏",
   expandToolbar: "展开远控工具栏",
+  collapseToolbar: "收起控制台",
+  dragToolbarHint: "点击展开 · 左右拖动移位",
+  qualityAutoDesc: "按网络自动平衡高清晰度与 60fps",
+  qualitySmoothDesc: "弱网与移动流量优先低延迟省带宽",
+  qualityHdDesc: "锐利办公文字与高分屏细节",
+  qualityUltraDesc: "高码率 4K 60fps 原画观感",
+  onlineSwitchHint: "在线 · 点击切换",
   collapseTouchBar: "收起快捷栏",
   expandTouchBar: "展开快捷栏",
   touchKeyboard: "键盘",
@@ -716,10 +732,18 @@ const EN_COPY: ViewerCopy = {
   moreActions: "More Options",
   quickControlsSection: "Controls & View",
   securitySection: "Display & Security",
+  inputAndCursorSection: "Input & Cursor",
   fullscreenEnter: "Enter fullscreen",
   fullscreenExit: "Exit fullscreen",
   touchBarToggle: "Toggle touch control bar",
   expandToolbar: "Expand remote toolbar",
+  collapseToolbar: "Minimize toolbar",
+  dragToolbarHint: "Click to expand · Drag horizontally to move",
+  qualityAutoDesc: "Balances clarity and 60fps automatically",
+  qualitySmoothDesc: "Prioritizes low latency on constrained links",
+  qualityHdDesc: "Crisp text for productivity & HiDPI",
+  qualityUltraDesc: "High-bitrate 4K 60fps native clarity",
+  onlineSwitchHint: "Online · Click to switch",
   collapseTouchBar: "Collapse touch bar",
   expandTouchBar: "Expand touch bar",
   touchKeyboard: "Keyboard",
@@ -805,7 +829,60 @@ const FULLSCREEN_LOCK_KEYS = ["Escape", "Tab", "KeyW", "KeyR", "KeyT", "KeyN"];
 const CODEC_PREF_STORAGE_KEY = "memento_rd_codec_pref_v2";
 const SHARPNESS_STORAGE_KEY = "memento_rd_sharpness_v1";
 const TOUCH_MODE_STORAGE_KEY = "memento_rd_touch_mode";
+const TOOLBAR_PILL_X_STORAGE_KEY = "memento_rd_toolbar_pill_x_v1";
 const IME_SENTINEL = "\u200B";
+
+const STUDIO_BAR_SURFACE: CSSProperties = {
+  backgroundColor: "rgba(24, 27, 34, 0.95)",
+  border: "1px solid rgba(255, 255, 255, 0.14)",
+  color: "#F5F5F7",
+  boxShadow: "0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.13)",
+};
+
+const STUDIO_PANEL_SURFACE: CSSProperties = {
+  backgroundColor: "rgba(24, 27, 34, 0.97)",
+  border: "1px solid rgba(255, 255, 255, 0.14)",
+  color: "#F5F5F7",
+  boxShadow: "0 22px 54px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.13)",
+};
+
+function clampToolbarPillX(pct: number): number {
+  if (!Number.isFinite(pct)) return 50;
+  return Math.max(8, Math.min(92, Math.round(pct * 10) / 10));
+}
+
+function readStoredToolbarPillX(): number {
+  if (typeof window === "undefined") return 50;
+  try {
+    const raw = window.localStorage?.getItem(TOOLBAR_PILL_X_STORAGE_KEY);
+    if (!raw) return 50;
+    return clampToolbarPillX(Number(raw));
+  } catch {
+    return 50;
+  }
+}
+
+function writeStoredToolbarPillX(pct: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage?.setItem(TOOLBAR_PILL_X_STORAGE_KEY, String(clampToolbarPillX(pct)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function formatQualityDesc(q: RemoteDesktopQuality, copy: ViewerCopy): string {
+  switch (q) {
+    case "smooth":
+      return copy.qualitySmoothDesc;
+    case "hd":
+      return copy.qualityHdDesc;
+    case "ultra":
+      return copy.qualityUltraDesc;
+    default:
+      return copy.qualityAutoDesc;
+  }
+}
 
 type SharpnessPreset = "off" | "standard" | "crisp";
 
@@ -1221,6 +1298,22 @@ export function RemoteDesktopViewer({
   const [perfHudOpen, setPerfHudOpen] = useState(false);
   const [toolbarCollapsed, setToolbarCollapsed] = useState(false);
   const [toolbarHovered, setToolbarHovered] = useState(false);
+  const [toolbarPillX, setToolbarPillX] = useState<number>(() => readStoredToolbarPillX());
+  const toolbarDragRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    startClientX: number;
+    startPct: number;
+    moved: boolean;
+    suppressClickUntil: number;
+  }>({
+    active: false,
+    pointerId: null,
+    startClientX: 0,
+    startPct: 50,
+    moved: false,
+    suppressClickUntil: 0,
+  });
 
   const [clipboardSyncEnabled, setClipboardSyncEnabled] = useState<boolean>(!initialViewOnly);
   const [autoLockEnabled, setAutoLockEnabled] = useState(false);
@@ -4824,20 +4917,121 @@ export function RemoteDesktopViewer({
         onChange={handleFileInputChange}
       />
 
-      {/* Top hover trigger strip to reveal collapsed floating toolbar */}
-      {!backgroundMode && connectionState === "connected" && toolbarCollapsed && (
-        <div
-          className="absolute top-0 left-0 right-0 h-7 z-20"
-          onMouseEnter={() => {
-            setToolbarCollapsed(false);
-            setToolbarHovered(true);
-          }}
-        />
-      )}
-
-      {/* Floating Glass Top Toolbar */}
+      {/* Floating Apple Studio Top Toolbar (non-blocking, minimizable & edge-draggable) */}
       {!backgroundMode &&
       (connectionState === "connected" || connectionState === "connecting" || connectionState === "reconnecting") ? (
+        toolbarCollapsed && connectionState === "connected" ? (
+          /* Ultra-slim edge handle tucked flush to top edge: never blocks browser tabs or window controls.
+             Click to expand; drag horizontally to reposition anywhere along the top edge. */
+          <div
+            className="absolute z-30 pointer-events-none"
+            style={{
+              top: virtualLandscape ? "0px" : "env(safe-area-inset-top, 0px)",
+              left: `${toolbarPillX}%`,
+              transform: "translateX(-50%)",
+            }}
+          >
+            <button
+              type="button"
+              data-testid="rd-toolbar-pill"
+              aria-label={copy.expandToolbar}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                toolbarDragRef.current = {
+                  active: true,
+                  pointerId: e.pointerId,
+                  startClientX: e.clientX,
+                  startPct: toolbarPillX,
+                  moved: false,
+                  suppressClickUntil: toolbarDragRef.current.suppressClickUntil,
+                };
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore synthetic pointer events in tests
+                }
+              }}
+              onPointerMove={(e) => {
+                const drag = toolbarDragRef.current;
+                if (!drag.active || drag.pointerId !== e.pointerId) return;
+                const dx = e.clientX - drag.startClientX;
+                if (!drag.moved && Math.abs(dx) < 6) return;
+                drag.moved = true;
+                const hostWidth = Math.max(320, rootRef.current?.clientWidth || window.innerWidth || 1280);
+                const nextPct = clampToolbarPillX(drag.startPct + (dx / hostWidth) * 100);
+                setToolbarPillX(nextPct);
+              }}
+              onPointerUp={(e) => {
+                const drag = toolbarDragRef.current;
+                if (!drag.active || drag.pointerId !== e.pointerId) return;
+                const didMove = drag.moved;
+                drag.active = false;
+                drag.pointerId = null;
+                drag.moved = false;
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
+                if (didMove) {
+                  drag.suppressClickUntil = Date.now() + 260;
+                  writeStoredToolbarPillX(toolbarPillX);
+                }
+              }}
+              onPointerCancel={() => {
+                toolbarDragRef.current.active = false;
+                toolbarDragRef.current.pointerId = null;
+                toolbarDragRef.current.moved = false;
+              }}
+              onClick={() => {
+                if (Date.now() < toolbarDragRef.current.suppressClickUntil) {
+                  return;
+                }
+                setToolbarCollapsed(false);
+                setToolbarHovered(true);
+              }}
+              className="pointer-events-auto inline-flex items-center gap-1.5 h-[24px] rounded-b-xl px-2.5 text-[11px] font-medium opacity-80 hover:opacity-100 transition-opacity active:scale-[0.98] cursor-pointer select-none whitespace-nowrap"
+              style={{
+                backgroundColor: "rgba(24, 27, 34, 0.94)",
+                ...glassBackdrop("blur(18px) saturate(160%)"),
+                borderLeft: "1px solid rgba(255, 255, 255, 0.14)",
+                borderRight: "1px solid rgba(255, 255, 255, 0.14)",
+                borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
+                color: "#F5F5F7",
+                boxShadow: "0 6px 18px rgba(0, 0, 0, 0.36)",
+                fontVariantNumeric: "tabular-nums",
+                touchAction: "none",
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className="inline-grid grid-cols-2 gap-[2px] opacity-45 shrink-0"
+              >
+                <span className="w-[2.5px] h-[2.5px] rounded-full bg-white" />
+                <span className="w-[2.5px] h-[2.5px] rounded-full bg-white" />
+                <span className="w-[2.5px] h-[2.5px] rounded-full bg-white" />
+                <span className="w-[2.5px] h-[2.5px] rounded-full bg-white" />
+              </span>
+              <span
+                aria-hidden="true"
+                className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: statusDotColor }}
+              />
+              {telemetry.fps !== null ? (
+                <span className="shrink-0 font-semibold">{telemetry.fps}fps</span>
+              ) : (
+                <span className="truncate max-w-[88px]">{displayName}</span>
+              )}
+              {telemetry.rttMs !== null && (
+                <>
+                  <span className="opacity-35">·</span>
+                  <span className="shrink-0 opacity-85">{telemetry.rttMs}ms</span>
+                </>
+              )}
+              <Icon name="chevron_down" size={11} style={{ opacity: 0.78 }} />
+            </button>
+          </div>
+        ) : (
         <div
           className="absolute left-0 right-0 z-30 flex justify-center pointer-events-none px-2"
           style={{
@@ -4846,62 +5040,15 @@ export function RemoteDesktopViewer({
             paddingRight: topSafePaddingRight,
           }}
         >
-          {toolbarCollapsed && connectionState === "connected" ? (
-            <button
-              type="button"
-              data-testid="rd-toolbar-pill"
-              aria-label={copy.expandToolbar}
-              onClick={() => setToolbarCollapsed(false)}
-              onMouseEnter={() => {
-                setToolbarCollapsed(false);
-                setToolbarHovered(true);
-              }}
-              className="pointer-events-auto inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-transform active:scale-95 cursor-pointer max-w-full"
-              style={{
-                backgroundColor: disableVideoBackdropBlur ? "rgba(20, 22, 27, 0.93)" : "rgba(22, 24, 29, 0.84)",
-                ...glassBackdrop("blur(20px) saturate(160%)"),
-                border: "1px solid rgba(255, 255, 255, 0.14)",
-                color: "#F5F5F7",
-                boxShadow: "0 8px 24px rgba(0, 0, 0, 0.38)",
-              }}
-            >
-              <span
-                aria-hidden="true"
-                className="inline-block w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: statusDotColor }}
-              />
-              <span className="truncate max-w-[110px]">{displayName}</span>
-              {isNativePipeline && (
-                <span
-                  className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold shrink-0"
-                  style={{
-                    backgroundColor: "rgba(48, 209, 88, 0.18)",
-                    color: "#4ADE80",
-                    border: "1px solid rgba(48, 209, 88, 0.34)",
-                  }}
-                >
-                  <Icon name="zap" size={10} />
-                  <span>{copy.gpuHwBadge}</span>
-                </span>
-              )}
-              <span className="opacity-50">|</span>
-              <span className="shrink-0">{connectionRouteLabel}</span>
-              {telemetry.rttMs !== null && <span className="shrink-0">{telemetry.rttMs}ms</span>}
-              {telemetry.fps !== null && <span className="hidden sm:inline shrink-0">{telemetry.fps}fps</span>}
-              <Icon name="chevron_down" size={13} />
-            </button>
-          ) : isCompactTopBar ? (
+          {isCompactTopBar ? (
             /* Compact Mobile Header (< 640px): zero horizontal scroll overflow down to 320px */
             <div
               data-testid="rd-toolbar-expanded"
               data-compact-mobile="1"
-              className="pointer-events-auto w-full rounded-2xl px-2 py-1.5 flex items-center gap-1.5 overflow-hidden"
+              className="pointer-events-auto w-full rounded-2xl px-2 py-1.5 flex items-center gap-1 overflow-hidden"
               style={{
-                backgroundColor: disableVideoBackdropBlur ? "rgba(20, 22, 27, 0.94)" : "rgba(22, 24, 29, 0.88)",
+                ...STUDIO_BAR_SURFACE,
                 ...glassBackdrop("blur(24px) saturate(170%)"),
-                border: "1px solid rgba(255, 255, 255, 0.14)",
-                color: "#F5F5F7",
-                boxShadow: "0 12px 36px rgba(0, 0, 0, 0.44)",
               }}
             >
               <Link
@@ -4909,7 +5056,7 @@ export function RemoteDesktopViewer({
                 data-testid="rd-back-link"
                 aria-label={backLabel}
                 onClick={handleBackClick}
-                className="inline-flex items-center justify-center w-8 h-8 rounded-lg shrink-0 transition-colors hover:bg-white/10"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-xl shrink-0 transition-colors hover:bg-white/10"
                 style={{ color: "#E5E5EA" }}
               >
                 <Icon name="arrow_left" size={16} />
@@ -4951,9 +5098,9 @@ export function RemoteDesktopViewer({
                       data-testid="rd-engine-badge"
                       className="inline-flex items-center gap-0.5 rounded px-1 py-0 text-[9.5px] font-semibold shrink-0"
                       style={{
-                        backgroundColor: "rgba(48, 209, 88, 0.18)",
+                        backgroundColor: "rgba(52, 199, 89, 0.16)",
                         color: "#4ADE80",
-                        border: "1px solid rgba(48, 209, 88, 0.34)",
+                        border: "1px solid rgba(52, 199, 89, 0.30)",
                       }}
                     >
                       <Icon name="zap" size={9} />
@@ -5026,6 +5173,19 @@ export function RemoteDesktopViewer({
                 onClick={() => setActivePopover((p) => (p === "more" ? null : "more"))}
               />
 
+              {connectionState === "connected" && (
+                <ToolbarButton
+                  icon="chevron_up"
+                  ariaLabel={copy.collapseToolbar}
+                  testId="rd-toolbar-collapse-btn"
+                  onClick={() => {
+                    setActivePopover(null);
+                    setToolbarHovered(false);
+                    setToolbarCollapsed(true);
+                  }}
+                />
+              )}
+
               <button
                 type="button"
                 data-testid="rd-disconnect-btn"
@@ -5033,24 +5193,26 @@ export function RemoteDesktopViewer({
                 onClick={() => {
                   void disconnectSession(true);
                 }}
-                className="aurora-btn aurora-btn-sm aurora-btn-danger shrink-0 px-2"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-xl shrink-0 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: "rgba(255, 69, 58, 0.20)",
+                  color: "#FF6961",
+                  border: "1px solid rgba(255, 69, 58, 0.34)",
+                }}
               >
-                <Icon name="close" size={13} />
+                <Icon name="close" size={13.5} />
               </button>
             </div>
           ) : (
-            /* Full Desktop / Landscape Header (>= 640px) */
+            /* Full Desktop / Landscape Studio Header (>= 640px) — compact, zero right-edge clipping */
             <div
               data-testid="rd-toolbar-expanded"
               onMouseEnter={() => setToolbarHovered(true)}
               onMouseLeave={() => setToolbarHovered(false)}
-              className="pointer-events-auto w-full max-w-[1140px] rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 sm:gap-2 overflow-x-auto"
+              className="pointer-events-auto max-w-[min(1080px,calc(100vw-24px))] rounded-2xl px-2 py-1.5 flex items-center gap-1 overflow-x-auto"
               style={{
-                backgroundColor: disableVideoBackdropBlur ? "rgba(20, 22, 27, 0.94)" : "rgba(22, 24, 29, 0.86)",
+                ...STUDIO_BAR_SURFACE,
                 ...glassBackdrop("blur(24px) saturate(170%)"),
-                border: "1px solid rgba(255, 255, 255, 0.14)",
-                color: "#F5F5F7",
-                boxShadow: "0 12px 36px rgba(0, 0, 0, 0.44)",
               }}
             >
               {/* Back link */}
@@ -5059,10 +5221,10 @@ export function RemoteDesktopViewer({
                 data-testid="rd-back-link"
                 aria-label={backLabel}
                 onClick={handleBackClick}
-                className="inline-flex items-center justify-center w-8 h-8 rounded-lg shrink-0 transition-colors hover:bg-white/10"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-xl shrink-0 transition-colors hover:bg-white/10"
                 style={{ color: "#E5E5EA" }}
               >
-                <Icon name="arrow_left" size={16} />
+                <Icon name="arrow_left" size={15.5} />
               </Link>
 
               {/* Minimize to Background PiP (front-left primary navigation action) */}
@@ -5082,23 +5244,28 @@ export function RemoteDesktopViewer({
                 />
               )}
 
-              {/* Device identity (clickable switcher when >=2 devices) + live telemetry pill */}
-              <div className="flex items-center gap-2 min-w-0 shrink-0 pr-1">
+              <ToolbarDivider />
+
+              {/* Device identity (clickable switcher when >=2 devices) + streamlined telemetry chip */}
+              <div className="flex items-center gap-1.5 min-w-0 shrink-0">
                 {canSwitchDevices ? (
                   <button
                     type="button"
                     data-testid="rd-switch-device-btn"
                     onClick={() => setActivePopover((p) => (p === "devices" ? null : "devices"))}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer min-w-0"
+                    className="inline-flex items-center gap-1 px-2 h-8 rounded-xl hover:bg-white/10 transition-colors cursor-pointer min-w-0"
                     style={{ color: "#F5F5F7" }}
                   >
-                    <span className="text-[13px] font-semibold truncate max-w-[110px] sm:max-w-[165px]">
+                    <span className="text-[12.5px] font-semibold truncate max-w-[100px] lg:max-w-[138px]">
                       {displayName}
                     </span>
-                    <Icon name="chevron_down" size={12} />
+                    <Icon name="chevron_down" size={11.5} style={{ opacity: 0.72 }} />
                   </button>
                 ) : (
-                  <span className="text-[13px] font-semibold truncate max-w-[110px] sm:max-w-[165px]" style={{ color: "#F5F5F7" }}>
+                  <span
+                    className="text-[12.5px] font-semibold truncate max-w-[100px] lg:max-w-[138px] px-1.5"
+                    style={{ color: "#F5F5F7" }}
+                  >
                     {displayName}
                   </span>
                 )}
@@ -5108,11 +5275,11 @@ export function RemoteDesktopViewer({
                   aria-label={copy.perfHudToggleAria}
                   aria-pressed={perfHudOpen}
                   onClick={() => setPerfHudOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium shrink-0 cursor-pointer hover:bg-white/15 transition-colors"
+                  className="inline-flex items-center gap-1.5 h-7 rounded-full px-2 text-[11px] font-medium shrink-0 cursor-pointer hover:bg-white/14 transition-colors"
                   style={{
-                    backgroundColor: perfHudOpen ? "rgba(255, 255, 255, 0.16)" : "rgba(255, 255, 255, 0.08)",
+                    backgroundColor: perfHudOpen ? "rgba(10, 132, 255, 0.22)" : "rgba(255, 255, 255, 0.065)",
                     border: perfHudOpen
-                      ? "1px solid rgba(255, 255, 255, 0.28)"
+                      ? "1px solid rgba(10, 132, 255, 0.45)"
                       : "1px solid rgba(255, 255, 255, 0.10)",
                     color: "#E5E5EA",
                     fontVariantNumeric: "tabular-nums",
@@ -5120,18 +5287,18 @@ export function RemoteDesktopViewer({
                 >
                   <span
                     aria-hidden="true"
-                    className="inline-block w-2 h-2 rounded-full shrink-0"
+                    className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
                     style={{ backgroundColor: statusDotColor }}
                   />
                   <span
                     data-testid="rd-engine-badge"
-                    className="inline-flex items-center gap-1 rounded-full px-1.5 py-0 text-[10.5px] font-semibold shrink-0"
+                    className="inline-flex items-center gap-1 rounded-full px-1.5 py-0 text-[10px] font-semibold shrink-0 max-w-[102px] overflow-hidden"
                     style={
                       isNativePipeline
                         ? {
-                            backgroundColor: "rgba(48, 209, 88, 0.18)",
+                            backgroundColor: "rgba(52, 199, 89, 0.16)",
                             color: "#4ADE80",
-                            border: "1px solid rgba(48, 209, 88, 0.34)",
+                            border: "1px solid rgba(52, 199, 89, 0.30)",
                           }
                         : {
                             backgroundColor: "rgba(255, 255, 255, 0.07)",
@@ -5140,8 +5307,8 @@ export function RemoteDesktopViewer({
                           }
                     }
                   >
-                    {isNativePipeline && <Icon name="zap" size={10} />}
-                    <span>{engineBadgeText}</span>
+                    {isNativePipeline && <Icon name="zap" size={9.5} className="shrink-0" />}
+                    <span className="truncate">{engineBadgeText}</span>
                   </span>
                   {qualityLimitationLabel && (
                     <span
@@ -5156,34 +5323,35 @@ export function RemoteDesktopViewer({
                       {qualityLimitationLabel}
                     </span>
                   )}
-                  <span className="opacity-45">·</span>
-                  <span>{connectionRouteLabel}</span>
-                  <span className="opacity-45">·</span>
+                  <span className="hidden xl:inline opacity-40">·</span>
+                  <span className="hidden xl:inline">{connectionRouteLabel}</span>
+                  <span className="opacity-40">·</span>
                   <span>{telemetry.rttMs !== null ? `${telemetry.rttMs}ms` : "--ms"}</span>
-                  <span className="hidden xs:inline opacity-45">·</span>
-                  <span className="hidden xs:inline">{telemetry.fps !== null ? `${telemetry.fps}fps` : "--fps"}</span>
+                  <span className="hidden sm:inline opacity-40">·</span>
+                  <span className="hidden sm:inline">{telemetry.fps !== null ? `${telemetry.fps}fps` : "--fps"}</span>
                   {liveResolutionText && (
                     <>
-                      <span className="hidden lg:inline opacity-45">·</span>
-                      <span className="hidden lg:inline">{liveResolutionText}</span>
+                      <span className="hidden 2xl:inline opacity-40">·</span>
+                      <span className="hidden 2xl:inline">{liveResolutionText}</span>
                     </>
                   )}
                   {bitrateCompact && (
                     <>
-                      <span className="hidden lg:inline opacity-45">·</span>
-                      <span className="hidden lg:inline">{bitrateCompact}</span>
+                      <span className="hidden 2xl:inline opacity-40">·</span>
+                      <span className="hidden 2xl:inline">{bitrateCompact}</span>
                     </>
                   )}
                 </button>
               </div>
 
-              <div className="flex-1 min-w-[4px]" />
+              <ToolbarDivider />
 
               {/* Multi-display selector (only shown when > 1 display) */}
               {displays.length > 1 && (
                 <ToolbarButton
                   icon="devices"
                   label={activeDisplay?.label || `${copy.displayLabel} 1`}
+                  labelBreakpoint="xl"
                   active={activePopover === "display"}
                   ariaLabel={copy.displayLabel}
                   onClick={() => setActivePopover((p) => (p === "display" ? null : "display"))}
@@ -5194,6 +5362,7 @@ export function RemoteDesktopViewer({
               <ToolbarButton
                 icon="sliders"
                 label={formatQualityLabel(quality, copy)}
+                labelBreakpoint="xl"
                 active={activePopover === "quality"}
                 ariaLabel={copy.qualityMenuAria}
                 onClick={() => setActivePopover((p) => (p === "quality" ? null : "quality"))}
@@ -5203,6 +5372,7 @@ export function RemoteDesktopViewer({
               <ToolbarButton
                 icon={viewOnly ? "eye" : "unlock"}
                 label={viewOnly ? copy.modeViewOnly : copy.modeControl}
+                labelBreakpoint="lg"
                 active={viewOnly}
                 ariaLabel={viewOnly ? copy.modeViewOnly : copy.modeControl}
                 onClick={() => {
@@ -5215,7 +5385,6 @@ export function RemoteDesktopViewer({
               {/* Fit vs 1:1 toggle */}
               <ToolbarButton
                 icon={fitMode === "contain" ? "minimize" : "zoom_in"}
-                label={fitMode === "contain" ? copy.fitContain : copy.fitActual}
                 active={fitMode === "actual"}
                 ariaLabel={fitMode === "contain" ? copy.fitContain : copy.fitActual}
                 onClick={() => {
@@ -5237,6 +5406,8 @@ export function RemoteDesktopViewer({
                 onClick={handleToggleAudio}
               />
 
+              <ToolbarDivider />
+
               {/* Clipboard menu */}
               <ToolbarButton
                 icon="copy"
@@ -5250,6 +5421,7 @@ export function RemoteDesktopViewer({
                 <ToolbarButton
                   icon="folder"
                   label={copy.remoteFiles}
+                  labelBreakpoint="2xl"
                   active={fsBrowserOpen}
                   ariaLabel={copy.remoteFiles}
                   testId="rd-remote-files-btn"
@@ -5288,6 +5460,7 @@ export function RemoteDesktopViewer({
                 <ToolbarButton
                   icon="rotate"
                   label={isEffectiveLandscape ? copy.portrait : copy.landscape}
+                  labelBreakpoint="xl"
                   active={virtualLandscape}
                   ariaLabel={copy.rotateScreen}
                   testId="rd-rotate-btn"
@@ -5311,6 +5484,7 @@ export function RemoteDesktopViewer({
                 <ToolbarButton
                   icon="sparkles"
                   label={copy.askAiScreen}
+                  labelBreakpoint="xl"
                   ariaLabel={copy.askAiScreenAria}
                   testId="rd-ask-ai-btn"
                   onClick={() => {
@@ -5318,6 +5492,8 @@ export function RemoteDesktopViewer({
                   }}
                 />
               )}
+
+              <ToolbarDivider />
 
               {/* Fullscreen toggle */}
               <ToolbarButton
@@ -5329,24 +5505,45 @@ export function RemoteDesktopViewer({
                 }}
               />
 
+              {/* Explicit 1-click Minimize Toolbar button */}
+              {connectionState === "connected" && (
+                <ToolbarButton
+                  icon="chevron_up"
+                  ariaLabel={copy.collapseToolbar}
+                  testId="rd-toolbar-collapse-btn"
+                  onClick={() => {
+                    setActivePopover(null);
+                    setToolbarHovered(false);
+                    setToolbarCollapsed(true);
+                  }}
+                />
+              )}
+
               {/* Disconnect */}
               <button
                 type="button"
                 data-testid="rd-disconnect-btn"
+                aria-label={copy.disconnect}
                 onClick={() => {
                   void disconnectSession(true);
                 }}
-                className="aurora-btn aurora-btn-sm aurora-btn-danger shrink-0"
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl text-[12px] font-medium shrink-0 cursor-pointer transition-colors hover:brightness-110"
+                style={{
+                  backgroundColor: "rgba(255, 69, 58, 0.20)",
+                  color: "#FF6961",
+                  border: "1px solid rgba(255, 69, 58, 0.34)",
+                }}
               >
                 <Icon name="close" size={13} />
-                <span>{copy.disconnect}</span>
+                <span className="hidden lg:inline whitespace-nowrap">{copy.disconnect}</span>
               </button>
             </div>
           )}
         </div>
+        )
       ) : null}
 
-      {/* Toolbar Popover Panels (rendered safely inside viewport bounds for 320px+ mobile & desktop) */}
+      {/* Toolbar Popover Panels — Apple Control Center aesthetic (zero blur-readback over live video) */}
       {!backgroundMode && activePopover && connectionState === "connected" && (
         <div
           className="absolute left-2 right-2 z-40 flex justify-center pointer-events-none"
@@ -5354,120 +5551,169 @@ export function RemoteDesktopViewer({
         >
           <div
             data-testid={`rd-popover-${activePopover}`}
-            className="pointer-events-auto w-full max-w-[360px] max-h-[72dvh] overflow-y-auto rounded-2xl p-3 flex flex-col gap-1.5"
+            className="pointer-events-auto w-full max-w-[372px] max-h-[74dvh] overflow-y-auto rounded-[20px] p-3 flex flex-col gap-2.5"
             style={{
-              backgroundColor: "rgba(24, 27, 33, 0.96)",
-              backdropFilter: "blur(24px) saturate(170%)",
-              WebkitBackdropFilter: "blur(24px) saturate(170%)",
-              border: "1px solid rgba(255, 255, 255, 0.16)",
-              color: "#F5F5F7",
-              boxShadow: "0 16px 40px rgba(0, 0, 0, 0.55)",
+              ...STUDIO_PANEL_SURFACE,
+              ...glassBackdrop("blur(24px) saturate(170%)"),
             }}
           >
             {activePopover === "devices" && (
               <>
-                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-1" style={{ color: "#A1A1AA" }}>
-                  {copy.switchDeviceTitle}
-                </div>
-                {switcherDevices.map((dev) => {
-                  const targetId = dev.device_id || dev.id;
-                  const devName = dev.name || targetId;
-                  const isCurrent = targetId === deviceId || dev.id === deviceId;
-                  const isOnline = Boolean(dev.online);
-                  return (
-                    <button
-                      key={dev.id || targetId}
-                      type="button"
-                      data-testid={`rd-switch-device-option-${targetId}`}
-                      disabled={!isOnline && !isCurrent}
-                      onClick={() => handleSelectSwitchDevice(targetId, devName)}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-[12.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors hover:bg-white/10"
-                      style={{
-                        backgroundColor: isCurrent ? "var(--aurora-accent-soft)" : "transparent",
-                        color: isCurrent ? "var(--aurora-accent)" : "#F5F5F7",
-                        border: isCurrent ? "1px solid var(--aurora-accent-border)" : "1px solid transparent",
-                      }}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <PlatformGlyph name={devName} size={20} />
-                        <span className="truncate font-medium">{devName}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px]">
-                        {isCurrent ? (
-                          <>
-                            <span>{copy.currentDeviceBadge}</span>
-                            <Icon name="check" size={13} />
-                          </>
-                        ) : isOnline ? (
+                <PopoverHeader
+                  icon="devices"
+                  title={copy.switchDeviceTitle}
+                  closeAria={copy.close}
+                  onClose={() => setActivePopover(null)}
+                />
+                <PopoverSectionCard>
+                  {switcherDevices.map((dev) => {
+                    const targetId = dev.device_id || dev.id;
+                    const devName = dev.name || targetId;
+                    const isCurrent = targetId === deviceId || dev.id === deviceId;
+                    const isOnline = Boolean(dev.online);
+                    return (
+                      <button
+                        key={dev.id || targetId}
+                        type="button"
+                        data-testid={`rd-switch-device-option-${targetId}`}
+                        disabled={!isOnline && !isCurrent}
+                        onClick={() => handleSelectSwitchDevice(targetId, devName)}
+                        className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-left cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors hover:bg-white/[0.07]"
+                        style={{
+                          backgroundColor: isCurrent ? "rgba(10, 132, 255, 0.16)" : "transparent",
+                          border: isCurrent ? "1px solid rgba(10, 132, 255, 0.36)" : "1px solid transparent",
+                        }}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
                           <span
-                            aria-hidden="true"
-                            className="w-2 h-2 rounded-full"
-                            style={{ backgroundColor: "var(--aurora-success)" }}
-                          />
-                        ) : (
-                          <span style={{ color: "#A1A1AA" }}>{copy.offlineDeviceBadge}</span>
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
+                            className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: isCurrent ? "rgba(10, 132, 255, 0.22)" : "rgba(255, 255, 255, 0.07)",
+                              border: "1px solid rgba(255, 255, 255, 0.09)",
+                            }}
+                          >
+                            <PlatformGlyph name={devName} size={18} />
+                          </span>
+                          <span className="flex flex-col min-w-0">
+                            <span className="truncate text-[13px] font-semibold" style={{ color: "#F5F5F7" }}>
+                              {devName}
+                            </span>
+                            <span className="text-[11px]" style={{ color: isCurrent ? "#60A5FA" : "#9898A3" }}>
+                              {isCurrent
+                                ? copy.currentDeviceBadge
+                                : isOnline
+                                  ? copy.onlineSwitchHint
+                                  : copy.offlineDeviceBadge}
+                            </span>
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px]">
+                          {isCurrent ? (
+                            <span
+                              className="w-5 h-5 rounded-full flex items-center justify-center"
+                              style={{ backgroundColor: "#0A84FF", color: "#FFFFFF" }}
+                            >
+                              <Icon name="check" size={12} />
+                            </span>
+                          ) : isOnline ? (
+                            <span
+                              aria-hidden="true"
+                              className="w-2 h-2 rounded-full"
+                              style={{ backgroundColor: "#34C759", boxShadow: "0 0 8px rgba(52, 199, 89, 0.55)" }}
+                            />
+                          ) : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </PopoverSectionCard>
               </>
             )}
 
             {activePopover === "display" && (
               <>
-                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-1" style={{ color: "#A1A1AA" }}>
-                  {copy.displayLabel}
-                </div>
-                {displays.map((d) => {
-                  const selected = d.id === activeDisplayId;
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveDisplayId(d.id);
-                        writeStoredDisplayForDevice(deviceId, d.id);
-                        clientRef.current?.switchDisplay(d.id);
-                        setActivePopover(null);
-                      }}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-[12.5px] cursor-pointer transition-colors"
-                      style={{
-                        backgroundColor: selected ? "var(--aurora-accent-soft)" : "transparent",
-                        color: selected ? "var(--aurora-accent)" : "#F5F5F7",
-                        border: selected ? "1px solid var(--aurora-accent-border)" : "1px solid transparent",
-                      }}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <Icon name="devices" size={14} />
-                        <span className="truncate font-medium">{d.label}</span>
-                        {d.primary && (
+                <PopoverHeader
+                  icon="devices"
+                  title={copy.displayLabel}
+                  closeAria={copy.close}
+                  onClose={() => setActivePopover(null)}
+                />
+                <PopoverSectionCard>
+                  {displays.map((d) => {
+                    const selected = d.id === activeDisplayId;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveDisplayId(d.id);
+                          writeStoredDisplayForDevice(deviceId, d.id);
+                          clientRef.current?.switchDisplay(d.id);
+                          setActivePopover(null);
+                        }}
+                        className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-left cursor-pointer transition-colors hover:bg-white/[0.07]"
+                        style={{
+                          backgroundColor: selected ? "rgba(10, 132, 255, 0.16)" : "transparent",
+                          border: selected ? "1px solid rgba(10, 132, 255, 0.36)" : "1px solid transparent",
+                        }}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
                           <span
-                            className="text-[10px] px-1.5 py-0.5 rounded-full"
-                            style={{ backgroundColor: "rgba(255,255,255,0.10)", color: "#D4D4D8" }}
+                            className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: selected ? "rgba(10, 132, 255, 0.22)" : "rgba(255, 255, 255, 0.07)",
+                              color: selected ? "#60A5FA" : "#D4D4DC",
+                            }}
                           >
-                            {copy.primaryBadge}
+                            <Icon name="devices" size={15} />
+                          </span>
+                          <span className="flex flex-col min-w-0">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <span className="truncate text-[13px] font-semibold" style={{ color: "#F5F5F7" }}>
+                                {d.label}
+                              </span>
+                              {d.primary && (
+                                <span
+                                  className="text-[10px] px-1.5 py-0.5 rounded-md font-medium shrink-0"
+                                  style={{ backgroundColor: "rgba(255,255,255,0.10)", color: "#D4D4DC" }}
+                                >
+                                  {copy.primaryBadge}
+                                </span>
+                              )}
+                            </span>
+                            <span className="text-[11px]" style={{ color: "#9898A3", fontVariantNumeric: "tabular-nums" }}>
+                              {d.width}x{d.height}
+                            </span>
+                          </span>
+                        </span>
+                        {selected && (
+                          <span
+                            className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: "#0A84FF", color: "#FFFFFF" }}
+                          >
+                            <Icon name="check" size={12} />
                           </span>
                         )}
-                      </span>
-                      <span className="text-[11px] shrink-0 font-mono" style={{ color: "#A1A1AA" }}>
-                        {d.width}x{d.height}
-                      </span>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  })}
+                </PopoverSectionCard>
               </>
             )}
 
             {activePopover === "quality" && (
               <>
-                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-1" style={{ color: "#A1A1AA" }}>
-                  {copy.qualityMenuAria}
-                </div>
+                <PopoverHeader
+                  icon="sliders"
+                  title={copy.qualityMenuAria}
+                  closeAria={copy.close}
+                  onClose={() => setActivePopover(null)}
+                />
                 {(liveStreamSummary || nativeEngineModeLabel || nativeDecodeMs !== null) && (
                   <LiveStreamMetricsBanner
                     summary={liveStreamSummary ?? engineBadgeText}
                     fps={telemetry.fps}
+                    rttMs={telemetry.rttMs}
                     engineBadge={engineBadgeText}
                     pipelineModeLabel={nativeEngineModeLabel}
                     decodeMs={nativeDecodeMs}
@@ -5475,30 +5721,45 @@ export function RemoteDesktopViewer({
                     limitationLabel={qualityLimitationLabel}
                   />
                 )}
-                {(["auto", "smooth", "hd", "ultra"] as RemoteDesktopQuality[]).map((q) => {
-                  const selected = q === quality;
-                  return (
-                    <button
-                      key={q}
-                      type="button"
-                      onClick={() => {
-                        setQuality(q);
-                        writeStoredRemoteQuality(q);
-                        clientRef.current?.setQuality(q);
-                        setActivePopover(null);
-                      }}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-left text-[12.5px] cursor-pointer transition-colors"
-                      style={{
-                        backgroundColor: selected ? "var(--aurora-accent-soft)" : "transparent",
-                        color: selected ? "var(--aurora-accent)" : "#F5F5F7",
-                        border: selected ? "1px solid var(--aurora-accent-border)" : "1px solid transparent",
-                      }}
-                    >
-                      <span className="font-medium">{formatQualityLabel(q, copy)}</span>
-                      {selected && <Icon name="check" size={14} />}
-                    </button>
-                  );
-                })}
+                <PopoverSectionCard>
+                  {(["auto", "smooth", "hd", "ultra"] as RemoteDesktopQuality[]).map((q) => {
+                    const selected = q === quality;
+                    return (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => {
+                          setQuality(q);
+                          writeStoredRemoteQuality(q);
+                          clientRef.current?.setQuality(q);
+                          setActivePopover(null);
+                        }}
+                        className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-left cursor-pointer transition-colors hover:bg-white/[0.07]"
+                        style={{
+                          backgroundColor: selected ? "rgba(10, 132, 255, 0.16)" : "transparent",
+                          border: selected ? "1px solid rgba(10, 132, 255, 0.36)" : "1px solid transparent",
+                        }}
+                      >
+                        <span className="flex flex-col min-w-0">
+                          <span className="text-[12.5px] font-semibold" style={{ color: selected ? "#FFFFFF" : "#F5F5F7" }}>
+                            {formatQualityLabel(q, copy)}
+                          </span>
+                          <span className="text-[11px] leading-snug" style={{ color: selected ? "#93C5FD" : "#9898A3" }}>
+                            {formatQualityDesc(q, copy)}
+                          </span>
+                        </span>
+                        {selected && (
+                          <span
+                            className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: "#0A84FF", color: "#FFFFFF" }}
+                          >
+                            <Icon name="check" size={12} />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </PopoverSectionCard>
                 <CodecModeToggleSection
                   title={copy.codecModeTitle}
                   sharpLabel={copy.codecSharpLabel}
@@ -5519,44 +5780,71 @@ export function RemoteDesktopViewer({
 
             {activePopover === "clipboard" && (
               <>
-                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-1" style={{ color: "#A1A1AA" }}>
-                  {copy.clipboard}
-                </div>
-                <PopoverToggleRow
-                  icon="repeat"
-                  label={copy.autoClipboardSync}
-                  checked={clipboardSyncEnabled && !viewOnly}
-                  disabled={viewOnly}
-                  testId="rd-auto-clipboard-toggle"
-                  onClick={handleToggleAutoClipboard}
+                <PopoverHeader
+                  icon="copy"
+                  title={copy.clipboard}
+                  closeAria={copy.close}
+                  onClose={() => setActivePopover(null)}
                 />
-                <div className="h-px my-0.5" style={{ backgroundColor: "rgba(255,255,255,0.08)" }} />
-                <button
-                  type="button"
-                  data-testid="rd-push-clipboard-btn"
-                  disabled={viewOnly}
-                  onClick={() => {
-                    void handlePushClipboard();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-[12.5px] hover:bg-white/10 disabled:opacity-40 cursor-pointer"
-                  style={{ color: "#F5F5F7" }}
-                >
-                  <Icon name="upload" size={14} />
-                  <span>{copy.pushClipboard}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePullClipboard}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-[12.5px] hover:bg-white/10 cursor-pointer"
-                  style={{ color: "#F5F5F7" }}
-                >
-                  <Icon name="download" size={14} />
-                  <span>{copy.pullClipboard}</span>
-                </button>
+                <PopoverSectionCard>
+                  <PopoverToggleRow
+                    icon="repeat"
+                    label={copy.autoClipboardSync}
+                    checked={clipboardSyncEnabled && !viewOnly}
+                    disabled={viewOnly}
+                    testId="rd-auto-clipboard-toggle"
+                    onClick={handleToggleAutoClipboard}
+                  />
+                </PopoverSectionCard>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="rd-push-clipboard-btn"
+                    disabled={viewOnly}
+                    onClick={() => {
+                      void handlePushClipboard();
+                    }}
+                    className="flex flex-col items-start gap-1.5 p-2.5 rounded-xl text-left transition-colors hover:bg-white/[0.10] disabled:opacity-40 cursor-pointer"
+                    style={{
+                      backgroundColor: "rgba(255, 255, 255, 0.055)",
+                      border: "1px solid rgba(255, 255, 255, 0.09)",
+                      color: "#F5F5F7",
+                    }}
+                  >
+                    <span
+                      className="w-7 h-7 rounded-lg flex items-center justify-center"
+                      style={{ backgroundColor: "rgba(10, 132, 255, 0.18)", color: "#60A5FA" }}
+                    >
+                      <Icon name="upload" size={14} />
+                    </span>
+                    <span className="text-[12px] font-medium leading-snug">{copy.pushClipboard}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePullClipboard}
+                    className="flex flex-col items-start gap-1.5 p-2.5 rounded-xl text-left transition-colors hover:bg-white/[0.10] cursor-pointer"
+                    style={{
+                      backgroundColor: "rgba(255, 255, 255, 0.055)",
+                      border: "1px solid rgba(255, 255, 255, 0.09)",
+                      color: "#F5F5F7",
+                    }}
+                  >
+                    <span
+                      className="w-7 h-7 rounded-lg flex items-center justify-center"
+                      style={{ backgroundColor: "rgba(52, 199, 89, 0.16)", color: "#4ADE80" }}
+                    >
+                      <Icon name="download" size={14} />
+                    </span>
+                    <span className="text-[12px] font-medium leading-snug">{copy.pullClipboard}</span>
+                  </button>
+                </div>
                 {pulledClipboard && (
                   <div
-                    className="mt-1 p-2.5 rounded-xl flex flex-col gap-2"
-                    style={{ backgroundColor: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.10)" }}
+                    className="p-2.5 rounded-xl flex flex-col gap-2"
+                    style={{
+                      backgroundColor: "rgba(0, 0, 0, 0.24)",
+                      border: "1px solid rgba(255, 255, 255, 0.10)",
+                    }}
                   >
                     <div className="text-[11.5px] font-mono break-all max-h-24 overflow-y-auto" style={{ color: "#E5E5EA" }}>
                       {pulledClipboard}
@@ -5566,11 +5854,10 @@ export function RemoteDesktopViewer({
                       onClick={() => {
                         void handleCopyPulledLocally();
                       }}
-                      className="self-end inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer"
+                      className="self-end inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer transition-colors hover:brightness-110"
                       style={{
-                        backgroundColor: "var(--aurora-accent-soft)",
-                        color: "var(--aurora-accent)",
-                        border: "1px solid var(--aurora-accent-border)",
+                        backgroundColor: "#0A84FF",
+                        color: "#FFFFFF",
                       }}
                     >
                       <Icon name="copy" size={12} />
@@ -5581,8 +5868,11 @@ export function RemoteDesktopViewer({
                 {pulledClipboardImage && (
                   <div
                     data-testid="rd-pulled-clipboard-image"
-                    className="mt-1 p-2.5 rounded-xl flex flex-col gap-2"
-                    style={{ backgroundColor: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.10)" }}
+                    className="p-2.5 rounded-xl flex flex-col gap-2"
+                    style={{
+                      backgroundColor: "rgba(0, 0, 0, 0.24)",
+                      border: "1px solid rgba(255, 255, 255, 0.10)",
+                    }}
                   >
                     <img
                       src={pulledClipboardImage.dataUrl}
@@ -5596,11 +5886,10 @@ export function RemoteDesktopViewer({
                       onClick={() => {
                         void handleCopyPulledImageLocally();
                       }}
-                      className="self-end inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer"
+                      className="self-end inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer transition-colors hover:brightness-110"
                       style={{
-                        backgroundColor: "var(--aurora-accent-soft)",
-                        color: "var(--aurora-accent)",
-                        border: "1px solid var(--aurora-accent-border)",
+                        backgroundColor: "#0A84FF",
+                        color: "#FFFFFF",
                       }}
                     >
                       <Icon name="image" size={12} />
@@ -5613,9 +5902,12 @@ export function RemoteDesktopViewer({
 
             {activePopover === "shortcuts" && (
               <>
-                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-1" style={{ color: "#A1A1AA" }}>
-                  {copy.shortcuts}
-                </div>
+                <PopoverHeader
+                  icon="command"
+                  title={copy.shortcuts}
+                  closeAria={copy.close}
+                  onClose={() => setActivePopover(null)}
+                />
                 <div className="grid grid-cols-2 gap-1.5">
                   {shortcutsList.map((sc) => (
                     <button
@@ -5626,10 +5918,11 @@ export function RemoteDesktopViewer({
                         clientRef.current?.sendShortcut(sc.keys);
                         setActivePopover(null);
                       }}
-                      className="px-2.5 py-2 rounded-xl text-[12px] font-mono font-medium text-center hover:bg-white/15 disabled:opacity-40 cursor-pointer"
+                      className="px-2.5 py-2 rounded-xl text-[12px] font-mono font-medium text-center transition-colors hover:bg-white/[0.14] active:scale-[0.98] disabled:opacity-40 cursor-pointer"
                       style={{
-                        backgroundColor: "rgba(255,255,255,0.07)",
-                        border: "1px solid rgba(255,255,255,0.10)",
+                        backgroundColor: "rgba(255, 255, 255, 0.08)",
+                        border: "1px solid rgba(255,255,255,0.12)",
+                        boxShadow: "inset 0 1px 0 rgba(255,255,255,0.12), inset 0 -1px 0 rgba(0,0,0,0.40)",
                         color: "#F5F5F7",
                       }}
                     >
@@ -5637,136 +5930,122 @@ export function RemoteDesktopViewer({
                     </button>
                   ))}
                 </div>
-                <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
-                <PopoverToggleRow
-                  icon="command"
-                  label={copy.swapCmdCtrl}
-                  checked={swapCmdCtrl}
-                  disabled={viewOnly}
-                  testId="rd-swap-cmd-ctrl-toggle"
-                  onClick={handleToggleSwapCmdCtrl}
-                />
-                <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
-                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
-                  {copy.securitySection}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    clientRef.current?.wakeDisplay();
-                    showToast("info", copy.wakeSent);
-                    setActivePopover(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-[12.5px] hover:bg-white/10 cursor-pointer"
-                  style={{ color: "#F5F5F7" }}
-                >
-                  <Icon name="sun" size={14} />
-                  <span>{copy.wakeDisplay}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRefreshScreen}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-[12.5px] hover:bg-white/10 cursor-pointer"
-                  style={{ color: "#F5F5F7" }}
-                >
-                  <Icon name="refresh" size={14} />
-                  <span>{copy.refreshScreen}</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="rd-save-screenshot-btn"
-                  onClick={() => {
-                    void handleSaveScreenshot();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-[12.5px] hover:bg-white/10 cursor-pointer"
-                  style={{ color: "#F5F5F7" }}
-                >
-                  <Icon name="camera" size={14} />
-                  <span>{copy.saveScreenshot}</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="rd-lock-screen-btn"
-                  disabled={viewOnly}
-                  onClick={handleLockScreen}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-[12.5px] hover:bg-white/10 disabled:opacity-40 cursor-pointer"
-                  style={{ color: "#F5F5F7" }}
-                >
-                  <Icon name="lock" size={14} />
-                  <span>{copy.lockScreen}</span>
-                </button>
-                <PopoverToggleRow
-                  icon="lock"
-                  label={copy.autoLockOnDisconnect}
-                  checked={autoLockEnabled}
-                  disabled={viewOnly}
-                  testId="rd-auto-lock-toggle"
-                  onClick={handleToggleAutoLock}
-                />
-                <PopoverToggleRow
-                  icon="moon"
-                  label={copy.privacyScreen}
-                  checked={privacyScreenEnabled}
-                  disabled={viewOnly}
-                  testId="rd-privacy-screen-toggle"
-                  onClick={handleTogglePrivacyScreen}
-                />
-                <PopoverToggleRow
-                  icon="target"
-                  label={copy.showLocalCursor}
-                  checked={showLocalCursor}
-                  disabled={viewOnly}
-                  testId="rd-local-cursor-toggle"
-                  onClick={handleToggleLocalCursor}
-                />
+                <PopoverSectionCard title={copy.inputAndCursorSection}>
+                  <PopoverToggleRow
+                    icon="command"
+                    label={copy.swapCmdCtrl}
+                    checked={swapCmdCtrl}
+                    disabled={viewOnly}
+                    testId="rd-swap-cmd-ctrl-toggle"
+                    onClick={handleToggleSwapCmdCtrl}
+                  />
+                  <div className="h-px mx-2" style={{ backgroundColor: "rgba(255,255,255,0.07)" }} />
+                  <PopoverToggleRow
+                    icon="target"
+                    label={copy.showLocalCursor}
+                    checked={showLocalCursor}
+                    disabled={viewOnly}
+                    testId="rd-local-cursor-toggle"
+                    onClick={handleToggleLocalCursor}
+                  />
+                </PopoverSectionCard>
+                <PopoverSectionCard title={copy.securitySection}>
+                  <div className="grid grid-cols-2 gap-1.5 p-1">
+                    <CompactActionTile
+                      icon="sun"
+                      label={copy.wakeDisplay}
+                      onClick={() => {
+                        clientRef.current?.wakeDisplay();
+                        showToast("info", copy.wakeSent);
+                        setActivePopover(null);
+                      }}
+                    />
+                    <CompactActionTile
+                      icon="refresh"
+                      label={copy.refreshScreen}
+                      onClick={handleRefreshScreen}
+                    />
+                    <CompactActionTile
+                      icon="camera"
+                      label={copy.saveScreenshot}
+                      testId="rd-save-screenshot-btn"
+                      onClick={() => {
+                        void handleSaveScreenshot();
+                      }}
+                    />
+                    <CompactActionTile
+                      icon="lock"
+                      label={copy.lockScreen}
+                      disabled={viewOnly}
+                      testId="rd-lock-screen-btn"
+                      onClick={handleLockScreen}
+                    />
+                  </div>
+                  <div className="h-px mx-2 my-0.5" style={{ backgroundColor: "rgba(255,255,255,0.07)" }} />
+                  <PopoverToggleRow
+                    icon="lock"
+                    label={copy.autoLockOnDisconnect}
+                    checked={autoLockEnabled}
+                    disabled={viewOnly}
+                    testId="rd-auto-lock-toggle"
+                    onClick={handleToggleAutoLock}
+                  />
+                  <div className="h-px mx-2" style={{ backgroundColor: "rgba(255,255,255,0.07)" }} />
+                  <PopoverToggleRow
+                    icon="moon"
+                    label={copy.privacyScreen}
+                    checked={privacyScreenEnabled}
+                    disabled={viewOnly}
+                    testId="rd-privacy-screen-toggle"
+                    onClick={handleTogglePrivacyScreen}
+                  />
+                </PopoverSectionCard>
               </>
             )}
 
             {activePopover === "more" && (
               <>
+                <PopoverHeader
+                  icon="sliders"
+                  title={copy.moreActions}
+                  closeAria={copy.close}
+                  onClose={() => setActivePopover(null)}
+                />
                 {displays.length > 1 && (
-                  <>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
-                      {copy.displayLabel}
-                    </div>
-                    <div className="flex flex-col gap-1">
-                      {displays.map((d) => {
-                        const selected = d.id === activeDisplayId;
-                        return (
-                          <button
-                            key={d.id}
-                            type="button"
-                            onClick={() => {
-                              setActiveDisplayId(d.id);
-                              clientRef.current?.switchDisplay(d.id);
-                              setActivePopover(null);
-                            }}
-                            className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl text-left text-[12px] cursor-pointer"
-                            style={{
-                              backgroundColor: selected ? "var(--aurora-accent-soft)" : "rgba(255,255,255,0.05)",
-                              color: selected ? "var(--aurora-accent)" : "#F5F5F7",
-                              border: selected ? "1px solid var(--aurora-accent-border)" : "1px solid transparent",
-                            }}
-                          >
-                            <span className="truncate font-medium">{d.label}</span>
-                            <span className="text-[10.5px] font-mono shrink-0" style={{ color: "#A1A1AA" }}>
-                              {d.width}x{d.height}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
-                  </>
+                  <PopoverSectionCard title={copy.displayLabel}>
+                    {displays.map((d) => {
+                      const selected = d.id === activeDisplayId;
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveDisplayId(d.id);
+                            clientRef.current?.switchDisplay(d.id);
+                            setActivePopover(null);
+                          }}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-left text-[12px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                          style={{
+                            backgroundColor: selected ? "rgba(10, 132, 255, 0.16)" : "transparent",
+                            color: selected ? "#FFFFFF" : "#F5F5F7",
+                            border: selected ? "1px solid rgba(10, 132, 255, 0.36)" : "1px solid transparent",
+                          }}
+                        >
+                          <span className="truncate font-medium">{d.label}</span>
+                          <span className="text-[10.5px] shrink-0" style={{ color: "#9898A3", fontVariantNumeric: "tabular-nums" }}>
+                            {d.width}x{d.height}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </PopoverSectionCard>
                 )}
 
-                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
-                  {copy.qualityMenuAria}
-                </div>
                 {(liveStreamSummary || nativeEngineModeLabel || nativeDecodeMs !== null) && (
                   <LiveStreamMetricsBanner
                     summary={liveStreamSummary ?? engineBadgeText}
                     fps={telemetry.fps}
+                    rttMs={telemetry.rttMs}
                     engineBadge={engineBadgeText}
                     pipelineModeLabel={nativeEngineModeLabel}
                     decodeMs={nativeDecodeMs}
@@ -5774,30 +6053,35 @@ export function RemoteDesktopViewer({
                     limitationLabel={qualityLimitationLabel}
                   />
                 )}
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(["auto", "smooth", "hd", "ultra"] as RemoteDesktopQuality[]).map((q) => {
-                    const selected = q === quality;
-                    return (
-                      <button
-                        key={q}
-                        type="button"
-                        onClick={() => {
-                          setQuality(q);
-                          writeStoredRemoteQuality(q);
-                          clientRef.current?.setQuality(q);
-                        }}
-                        className="px-2.5 py-1.5 rounded-xl text-[12px] font-medium text-center cursor-pointer"
-                        style={{
-                          backgroundColor: selected ? "var(--aurora-accent-soft)" : "rgba(255,255,255,0.06)",
-                          color: selected ? "var(--aurora-accent)" : "#F5F5F7",
-                          border: selected ? "1px solid var(--aurora-accent-border)" : "1px solid rgba(255,255,255,0.08)",
-                        }}
-                      >
-                        {formatQualityLabel(q, copy)}
-                      </button>
-                    );
-                  })}
-                </div>
+
+                <PopoverSectionCard title={copy.qualityMenuAria}>
+                  <div className="grid grid-cols-2 gap-1.5 p-1">
+                    {(["auto", "smooth", "hd", "ultra"] as RemoteDesktopQuality[]).map((q) => {
+                      const selected = q === quality;
+                      return (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => {
+                            setQuality(q);
+                            writeStoredRemoteQuality(q);
+                            clientRef.current?.setQuality(q);
+                          }}
+                          className="px-2.5 py-2 rounded-xl text-[12px] font-medium text-center cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: selected ? "#0A84FF" : "rgba(255, 255, 255, 0.06)",
+                            color: selected ? "#FFFFFF" : "#E5E5EA",
+                            border: selected
+                              ? "1px solid rgba(255, 255, 255, 0.22)"
+                              : "1px solid rgba(255, 255, 255, 0.08)",
+                          }}
+                        >
+                          {formatQualityLabel(q, copy)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </PopoverSectionCard>
                 <CodecModeToggleSection
                   title={copy.codecModeTitle}
                   sharpLabel={copy.codecSharpLabel}
@@ -5814,229 +6098,223 @@ export function RemoteDesktopViewer({
                   onChange={handleSelectSharpness}
                 />
 
-                <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
-                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
-                  {copy.quickControlsSection}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <CompactActionTile
-                    icon={viewOnly ? "eye" : "unlock"}
-                    label={viewOnly ? copy.modeViewOnly : copy.modeControl}
-                    active={viewOnly}
-                    onClick={() => {
-                      const next = !viewOnly;
-                      setViewOnly(next);
-                      clientRef.current?.setViewOnly(next);
-                    }}
-                  />
-                  <CompactActionTile
-                    icon={fitMode === "contain" ? "minimize" : "zoom_in"}
-                    label={fitMode === "contain" ? copy.fitContain : copy.fitActual}
-                    active={fitMode === "actual"}
-                    onClick={() => {
-                      setFitMode((m) => {
-                        const next = m === "contain" ? "actual" : "contain";
-                        writeStoredFitMode(next);
-                        return next;
-                      });
-                      updateZoomPan(1, { x: 0, y: 0 });
-                    }}
-                  />
-                  <CompactActionTile
-                    icon={audioEnabled ? "volume" : "volume_off"}
-                    label={audioEnabled ? copy.audioOff : copy.audioOn}
-                    active={audioEnabled}
-                    testId="rd-audio-toggle-btn"
-                    onClick={handleToggleAudio}
-                  />
-                  <CompactActionTile
-                    icon="folder"
-                    label={copy.remoteFiles}
-                    active={fsBrowserOpen}
-                    disabled={viewOnly}
-                    testId="rd-remote-files-btn"
-                    onClick={handleOpenFileBrowser}
-                  />
-                  <CompactActionTile
-                    icon="upload"
-                    label={copy.sendFile}
-                    disabled={viewOnly}
-                    testId="rd-upload-file-btn"
-                    onClick={handleOpenFilePicker}
-                  />
-                  <CompactActionTile
-                    icon="smartphone"
-                    label={copy.touchBarToggle}
-                    active={touchBarEnabled}
-                    onClick={() => {
-                      setTouchBarEnabled((v) => !v);
-                      setTouchBarCollapsed(false);
-                    }}
-                  />
-                  <CompactActionTile
-                    icon="camera"
-                    label={copy.saveScreenshot}
-                    testId="rd-save-screenshot-btn"
-                    onClick={() => {
-                      void handleSaveScreenshot();
-                    }}
-                  />
-                  <CompactActionTile
-                    icon={effectiveFullscreen ? "minimize" : "maximize"}
-                    label={effectiveFullscreen ? copy.fullscreenExit : copy.fullscreenEnter}
-                    active={effectiveFullscreen}
-                    onClick={() => {
-                      setActivePopover(null);
-                      void handleToggleFullscreen();
-                    }}
-                  />
-                </div>
-
-                <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
-                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
-                  {copy.clipboard}
-                </div>
-                <PopoverToggleRow
-                  icon="repeat"
-                  label={copy.autoClipboardSync}
-                  checked={clipboardSyncEnabled && !viewOnly}
-                  disabled={viewOnly}
-                  testId="rd-auto-clipboard-toggle"
-                  onClick={handleToggleAutoClipboard}
-                />
-                <div className="grid grid-cols-2 gap-1.5">
-                  <CompactActionTile
-                    icon="upload"
-                    label={copy.pushClipboard}
-                    disabled={viewOnly}
-                    testId="rd-push-clipboard-btn"
-                    onClick={() => {
-                      void handlePushClipboard();
-                    }}
-                  />
-                  <CompactActionTile
-                    icon="download"
-                    label={copy.pullClipboard}
-                    onClick={handlePullClipboard}
-                  />
-                </div>
-                {pulledClipboardImage && (
-                  <div
-                    data-testid="rd-pulled-clipboard-image"
-                    className="mt-1 p-2 rounded-xl flex flex-col gap-1.5"
-                    style={{ backgroundColor: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.10)" }}
-                  >
-                    <img
-                      src={pulledClipboardImage.dataUrl}
-                      alt={copy.clipboardImagePreviewAlt}
-                      className="max-h-24 w-auto max-w-full rounded-lg object-contain mx-auto"
-                      style={{ backgroundColor: "rgba(0,0,0,0.35)" }}
+                <PopoverSectionCard title={copy.quickControlsSection}>
+                  <div className="grid grid-cols-2 gap-1.5 p-1">
+                    <CompactActionTile
+                      icon={viewOnly ? "eye" : "unlock"}
+                      label={viewOnly ? copy.modeViewOnly : copy.modeControl}
+                      active={viewOnly}
+                      onClick={() => {
+                        const next = !viewOnly;
+                        setViewOnly(next);
+                        clientRef.current?.setViewOnly(next);
+                      }}
                     />
-                    <button
-                      type="button"
-                      data-testid="rd-copy-pulled-image-btn"
+                    <CompactActionTile
+                      icon={fitMode === "contain" ? "minimize" : "zoom_in"}
+                      label={fitMode === "contain" ? copy.fitContain : copy.fitActual}
+                      active={fitMode === "actual"}
                       onClick={() => {
-                        void handleCopyPulledImageLocally();
+                        setFitMode((m) => {
+                          const next = m === "contain" ? "actual" : "contain";
+                          writeStoredFitMode(next);
+                          return next;
+                        });
+                        updateZoomPan(1, { x: 0, y: 0 });
                       }}
-                      className="self-end inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--aurora-accent-soft)",
-                        color: "var(--aurora-accent)",
-                        border: "1px solid var(--aurora-accent-border)",
-                      }}
-                    >
-                      <Icon name="image" size={12} />
-                      <span>{copy.copyPulledImage}</span>
-                    </button>
-                  </div>
-                )}
-
-                <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
-                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
-                  {copy.shortcuts}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {shortcutsList.map((sc) => (
-                    <button
-                      key={sc.id}
-                      type="button"
+                    />
+                    <CompactActionTile
+                      icon={audioEnabled ? "volume" : "volume_off"}
+                      label={audioEnabled ? copy.audioOff : copy.audioOn}
+                      active={audioEnabled}
+                      testId="rd-audio-toggle-btn"
+                      onClick={handleToggleAudio}
+                    />
+                    <CompactActionTile
+                      icon="folder"
+                      label={copy.remoteFiles}
+                      active={fsBrowserOpen}
                       disabled={viewOnly}
+                      testId="rd-remote-files-btn"
+                      onClick={handleOpenFileBrowser}
+                    />
+                    <CompactActionTile
+                      icon="upload"
+                      label={copy.sendFile}
+                      disabled={viewOnly}
+                      testId="rd-upload-file-btn"
+                      onClick={handleOpenFilePicker}
+                    />
+                    <CompactActionTile
+                      icon="smartphone"
+                      label={copy.touchBarToggle}
+                      active={touchBarEnabled}
                       onClick={() => {
-                        clientRef.current?.sendShortcut(sc.keys);
+                        setTouchBarEnabled((v) => !v);
+                        setTouchBarCollapsed(false);
+                      }}
+                    />
+                    <CompactActionTile
+                      icon="camera"
+                      label={copy.saveScreenshot}
+                      testId="rd-save-screenshot-btn"
+                      onClick={() => {
+                        void handleSaveScreenshot();
+                      }}
+                    />
+                    <CompactActionTile
+                      icon={effectiveFullscreen ? "minimize" : "maximize"}
+                      label={effectiveFullscreen ? copy.fullscreenExit : copy.fullscreenEnter}
+                      active={effectiveFullscreen}
+                      onClick={() => {
+                        setActivePopover(null);
+                        void handleToggleFullscreen();
+                      }}
+                    />
+                  </div>
+                </PopoverSectionCard>
+
+                <PopoverSectionCard title={copy.clipboard}>
+                  <PopoverToggleRow
+                    icon="repeat"
+                    label={copy.autoClipboardSync}
+                    checked={clipboardSyncEnabled && !viewOnly}
+                    disabled={viewOnly}
+                    testId="rd-auto-clipboard-toggle"
+                    onClick={handleToggleAutoClipboard}
+                  />
+                  <div className="grid grid-cols-2 gap-1.5 p-1">
+                    <CompactActionTile
+                      icon="upload"
+                      label={copy.pushClipboard}
+                      disabled={viewOnly}
+                      testId="rd-push-clipboard-btn"
+                      onClick={() => {
+                        void handlePushClipboard();
+                      }}
+                    />
+                    <CompactActionTile
+                      icon="download"
+                      label={copy.pullClipboard}
+                      onClick={handlePullClipboard}
+                    />
+                  </div>
+                  {pulledClipboardImage && (
+                    <div
+                      data-testid="rd-pulled-clipboard-image"
+                      className="m-1 p-2 rounded-xl flex flex-col gap-1.5"
+                      style={{ backgroundColor: "rgba(0,0,0,0.24)", border: "1px solid rgba(255,255,255,0.10)" }}
+                    >
+                      <img
+                        src={pulledClipboardImage.dataUrl}
+                        alt={copy.clipboardImagePreviewAlt}
+                        className="max-h-24 w-auto max-w-full rounded-lg object-contain mx-auto"
+                        style={{ backgroundColor: "rgba(0,0,0,0.35)" }}
+                      />
+                      <button
+                        type="button"
+                        data-testid="rd-copy-pulled-image-btn"
+                        onClick={() => {
+                          void handleCopyPulledImageLocally();
+                        }}
+                        className="self-end inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: "#0A84FF",
+                          color: "#FFFFFF",
+                        }}
+                      >
+                        <Icon name="image" size={12} />
+                        <span>{copy.copyPulledImage}</span>
+                      </button>
+                    </div>
+                  )}
+                </PopoverSectionCard>
+
+                <PopoverSectionCard title={copy.shortcuts}>
+                  <div className="grid grid-cols-2 gap-1.5 p-1">
+                    {shortcutsList.map((sc) => (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        disabled={viewOnly}
+                        onClick={() => {
+                          clientRef.current?.sendShortcut(sc.keys);
+                          setActivePopover(null);
+                        }}
+                        className="px-2 py-1.5 rounded-xl text-[11.5px] font-mono font-medium text-center hover:bg-white/[0.14] disabled:opacity-40 cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: "rgba(255, 255, 255, 0.08)",
+                          border: "1px solid rgba(255,255,255,0.12)",
+                          boxShadow: "inset 0 1px 0 rgba(255,255,255,0.10), inset 0 -1px 0 rgba(0,0,0,0.35)",
+                          color: "#F5F5F7",
+                        }}
+                      >
+                        {sc.label}
+                      </button>
+                    ))}
+                  </div>
+                  <PopoverToggleRow
+                    icon="command"
+                    label={copy.swapCmdCtrl}
+                    checked={swapCmdCtrl}
+                    disabled={viewOnly}
+                    testId="rd-swap-cmd-ctrl-toggle"
+                    onClick={handleToggleSwapCmdCtrl}
+                  />
+                </PopoverSectionCard>
+
+                <PopoverSectionCard title={copy.securitySection}>
+                  <div className="grid grid-cols-2 gap-1.5 p-1">
+                    <CompactActionTile
+                      icon="sun"
+                      label={copy.wakeDisplay}
+                      onClick={() => {
+                        clientRef.current?.wakeDisplay();
+                        showToast("info", copy.wakeSent);
                         setActivePopover(null);
                       }}
-                      className="px-2 py-1.5 rounded-xl text-[11.5px] font-mono font-medium text-center hover:bg-white/15 disabled:opacity-40 cursor-pointer"
-                      style={{
-                        backgroundColor: "rgba(255,255,255,0.07)",
-                        border: "1px solid rgba(255,255,255,0.10)",
-                        color: "#F5F5F7",
-                      }}
-                    >
-                      {sc.label}
-                    </button>
-                  ))}
-                </div>
-                <PopoverToggleRow
-                  icon="command"
-                  label={copy.swapCmdCtrl}
-                  checked={swapCmdCtrl}
-                  disabled={viewOnly}
-                  testId="rd-swap-cmd-ctrl-toggle"
-                  onClick={handleToggleSwapCmdCtrl}
-                />
-
-                <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
-                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
-                  {copy.securitySection}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <CompactActionTile
-                    icon="sun"
-                    label={copy.wakeDisplay}
-                    onClick={() => {
-                      clientRef.current?.wakeDisplay();
-                      showToast("info", copy.wakeSent);
-                      setActivePopover(null);
-                    }}
-                  />
-                  <CompactActionTile
-                    icon="refresh"
-                    label={copy.refreshScreen}
-                    testId="rd-refresh-frame-btn"
-                    onClick={handleRefreshScreen}
-                  />
-                  <CompactActionTile
-                    icon="lock"
-                    label={copy.lockScreen}
+                    />
+                    <CompactActionTile
+                      icon="refresh"
+                      label={copy.refreshScreen}
+                      testId="rd-refresh-frame-btn"
+                      onClick={handleRefreshScreen}
+                    />
+                    <CompactActionTile
+                      icon="lock"
+                      label={copy.lockScreen}
+                      disabled={viewOnly}
+                      testId="rd-lock-screen-btn"
+                      onClick={handleLockScreen}
+                    />
+                    <CompactActionTile
+                      icon="lock"
+                      label={copy.autoLockOnDisconnect}
+                      active={autoLockEnabled}
+                      disabled={viewOnly}
+                      testId="rd-auto-lock-toggle"
+                      onClick={handleToggleAutoLock}
+                    />
+                  </div>
+                  <div className="h-px mx-2 my-0.5" style={{ backgroundColor: "rgba(255,255,255,0.07)" }} />
+                  <PopoverToggleRow
+                    icon="moon"
+                    label={copy.privacyScreen}
+                    checked={privacyScreenEnabled}
                     disabled={viewOnly}
-                    testId="rd-lock-screen-btn"
-                    onClick={handleLockScreen}
+                    testId="rd-privacy-screen-toggle"
+                    onClick={handleTogglePrivacyScreen}
                   />
-                  <CompactActionTile
-                    icon="lock"
-                    label={copy.autoLockOnDisconnect}
-                    active={autoLockEnabled}
+                  <div className="h-px mx-2" style={{ backgroundColor: "rgba(255,255,255,0.07)" }} />
+                  <PopoverToggleRow
+                    icon="target"
+                    label={copy.showLocalCursor}
+                    checked={showLocalCursor}
                     disabled={viewOnly}
-                    testId="rd-auto-lock-toggle"
-                    onClick={handleToggleAutoLock}
+                    testId="rd-local-cursor-toggle"
+                    onClick={handleToggleLocalCursor}
                   />
-                </div>
-                <PopoverToggleRow
-                  icon="moon"
-                  label={copy.privacyScreen}
-                  checked={privacyScreenEnabled}
-                  disabled={viewOnly}
-                  testId="rd-privacy-screen-toggle"
-                  onClick={handleTogglePrivacyScreen}
-                />
-                <PopoverToggleRow
-                  icon="target"
-                  label={copy.showLocalCursor}
-                  checked={showLocalCursor}
-                  disabled={viewOnly}
-                  testId="rd-local-cursor-toggle"
-                  onClick={handleToggleLocalCursor}
-                />
+                </PopoverSectionCard>
               </>
             )}
           </div>
@@ -6056,14 +6334,10 @@ export function RemoteDesktopViewer({
         {fileTransfer && connectionState === "connected" && (
           <div
             data-testid="rd-file-transfer-pill"
-            className="pointer-events-auto rounded-2xl px-3.5 py-2 text-[12px] flex items-center gap-2.5 max-w-[300px]"
+            className="pointer-events-auto rounded-2xl px-3.5 py-2.5 text-[12px] flex items-center gap-2.5 max-w-[300px]"
             style={{
-              backgroundColor: "rgba(24, 27, 33, 0.94)",
-              backdropFilter: "blur(20px) saturate(160%)",
-              WebkitBackdropFilter: "blur(20px) saturate(160%)",
-              border: "1px solid rgba(255, 255, 255, 0.16)",
-              color: "#F5F5F7",
-              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
+              ...STUDIO_PANEL_SURFACE,
+              ...glassBackdrop("blur(20px) saturate(160%)"),
             }}
           >
             <Icon
@@ -6085,7 +6359,7 @@ export function RemoteDesktopViewer({
               </div>
               <div className="mt-1 h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: "rgba(255,255,255,0.12)" }}>
                 <div
-                  className="h-full rounded-full transition-all"
+                  className="h-full rounded-full transition-[width] duration-150"
                   style={{
                     width: `${transferPercent}%`,
                     backgroundColor:
@@ -6197,14 +6471,13 @@ export function RemoteDesktopViewer({
         )}
       </div>
 
-      {/* Remote File Browser Glass Modal/Sheet */}
+      {/* Remote File Browser Apple Studio Modal/Sheet */}
       {fsBrowserOpen && connectionState === "connected" && !viewOnly && (
         <div
           className="absolute inset-0 z-40 flex items-center justify-center p-2 sm:p-4"
           style={{
-            backgroundColor: "rgba(11, 13, 16, 0.72)",
-            backdropFilter: "blur(10px)",
-            WebkitBackdropFilter: "blur(10px)",
+            backgroundColor: "rgba(9, 11, 16, 0.72)",
+            ...glassBackdrop("blur(10px)"),
             paddingTop: "calc(12px + env(safe-area-inset-top, 0px))",
             paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
           }}
@@ -6222,23 +6495,24 @@ export function RemoteDesktopViewer({
             aria-modal="true"
             aria-label={copy.remoteFiles}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[620px] max-h-[82dvh] rounded-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-[640px] max-h-[82dvh] rounded-[22px] flex flex-col overflow-hidden"
             style={{
-              backgroundColor: "rgba(22, 25, 31, 0.96)",
-              backdropFilter: "blur(24px) saturate(170%)",
-              WebkitBackdropFilter: "blur(24px) saturate(170%)",
-              border: "1px solid rgba(255, 255, 255, 0.16)",
-              color: "#F5F5F7",
-              boxShadow: "0 24px 60px rgba(0, 0, 0, 0.60)",
+              ...STUDIO_PANEL_SURFACE,
+              ...glassBackdrop("blur(24px) saturate(170%)"),
             }}
           >
             {/* Header */}
             <div
-              className="flex items-center justify-between gap-2 px-3.5 py-3 border-b"
-              style={{ borderColor: "rgba(255, 255, 255, 0.10)" }}
+              className="flex items-center justify-between gap-2 px-4 py-3 border-b"
+              style={{ borderColor: "rgba(255, 255, 255, 0.09)" }}
             >
-              <div className="flex items-center gap-2 min-w-0">
-                <Icon name="folder" size={16} />
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: "rgba(10, 132, 255, 0.18)", color: "#60A5FA" }}
+                >
+                  <Icon name="folder" size={15} />
+                </span>
                 <span className="text-[14px] font-semibold truncate">{copy.remoteFiles}</span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -6247,11 +6521,10 @@ export function RemoteDesktopViewer({
                   data-testid="rd-fs-upload-here-btn"
                   disabled={viewOnly}
                   onClick={handleUploadToCurrentRemoteDir}
-                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-[12px] font-medium cursor-pointer disabled:opacity-40 transition-colors hover:brightness-110"
                   style={{
-                    backgroundColor: "var(--aurora-accent-soft)",
-                    color: "var(--aurora-accent)",
-                    border: "1px solid var(--aurora-accent-border)",
+                    backgroundColor: "#0A84FF",
+                    color: "#FFFFFF",
                   }}
                 >
                   <Icon name="upload" size={13} />
@@ -6262,8 +6535,8 @@ export function RemoteDesktopViewer({
                   data-testid="rd-fs-close-btn"
                   aria-label={copy.close}
                   onClick={() => setFsBrowserOpen(false)}
-                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg cursor-pointer hover:bg-white/10"
-                  style={{ color: "#D4D4D8" }}
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-xl cursor-pointer transition-colors hover:bg-white/10"
+                  style={{ color: "#A1A1AA" }}
                 >
                   <Icon name="close" size={15} />
                 </button>
@@ -6524,37 +6797,75 @@ export function RemoteDesktopViewer({
         </div>
       )}
 
-      {/* Non-intrusive Live Performance Diagnostics HUD (toggled via telemetry pill) */}
+      {/* Non-intrusive Live Performance Diagnostics HUD — Apple Instrument Card */}
       {perfHudOpen && !backgroundMode && connectionState === "connected" && (
         <div
           data-testid="rd-perf-hud"
-          className="absolute z-20 pointer-events-auto rounded-2xl px-3.5 py-2.5 text-[11.5px] leading-snug w-[264px] max-w-[calc(100vw-24px)]"
+          className="absolute z-20 pointer-events-auto rounded-[20px] p-3 text-[11.5px] leading-snug w-[292px] max-w-[calc(100vw-24px)]"
           style={{
             top: `calc(${topBarOffset} + 52px)`,
             left: `calc(${topSafePaddingLeft} + 8px)`,
-            backgroundColor: disableVideoBackdropBlur ? "rgba(18, 20, 26, 0.94)" : "rgba(18, 20, 26, 0.86)",
+            ...STUDIO_PANEL_SURFACE,
             ...glassBackdrop("blur(20px) saturate(160%)"),
-            border: "1px solid rgba(255, 255, 255, 0.14)",
-            boxShadow: "0 12px 32px rgba(0, 0, 0, 0.44)",
-            color: "#F5F5F7",
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-white/10">
-            <span className="font-semibold text-[12px] tracking-tight">{copy.perfHudTitle}</span>
+          <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/10">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[12.5px] tracking-tight">
+              <span
+                aria-hidden="true"
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: qualityLimitationLabel ? "#FBBF24" : "#34C759" }}
+              />
+              <span>{copy.perfHudTitle}</span>
+            </span>
             <button
               type="button"
               data-testid="rd-perf-hud-close"
               aria-label={copy.perfHudCloseAria}
               onClick={() => setPerfHudOpen(false)}
-              className="inline-flex items-center justify-center w-5 h-5 rounded-md hover:bg-white/10 transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center w-6 h-6 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
               style={{ color: "#A1A1AA" }}
             >
-              <Icon name="close" size={12} />
+              <Icon name="close" size={12.5} />
             </button>
           </div>
-          <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
-            <span style={{ color: "#A1A1AA" }}>{copy.perfHudPipeline}</span>
+
+          <div className="grid grid-cols-3 gap-1.5 mb-2.5">
+            <div
+              className="rounded-xl px-2 py-1.5 text-center"
+              style={{ backgroundColor: "rgba(255, 255, 255, 0.05)", border: "1px solid rgba(255, 255, 255, 0.08)" }}
+            >
+              <div className="text-[13.5px] font-semibold" style={{ color: "#4ADE80" }}>
+                {telemetry.fps !== null ? `${telemetry.fps}` : "--"}
+              </div>
+              <div className="text-[10px]" style={{ color: "#9898A3" }}>FPS</div>
+            </div>
+            <div
+              className="rounded-xl px-2 py-1.5 text-center"
+              style={{ backgroundColor: "rgba(255, 255, 255, 0.05)", border: "1px solid rgba(255, 255, 255, 0.08)" }}
+            >
+              <div className="text-[13.5px] font-semibold" style={{ color: "#F5F5F7" }}>
+                {telemetry.rttMs !== null ? `${telemetry.rttMs}ms` : "--"}
+              </div>
+              <div className="text-[10px]" style={{ color: "#9898A3" }}>{connectionRouteLabel}</div>
+            </div>
+            <div
+              className="rounded-xl px-2 py-1.5 text-center"
+              style={{ backgroundColor: "rgba(255, 255, 255, 0.05)", border: "1px solid rgba(255, 255, 255, 0.08)" }}
+            >
+              <div className="text-[13.5px] font-semibold truncate" style={{ color: "#60A5FA" }}>
+                {bitrateCompact ?? "--"}
+              </div>
+              <div className="text-[10px]" style={{ color: "#9898A3" }}>{copy.perfHudBitrate}</div>
+            </div>
+          </div>
+
+          <div
+            className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[11px] rounded-xl px-2.5 py-2"
+            style={{ backgroundColor: "rgba(255, 255, 255, 0.035)", border: "1px solid rgba(255, 255, 255, 0.07)" }}
+          >
+            <span style={{ color: "#9898A3" }}>{copy.perfHudPipeline}</span>
             <span data-testid="rd-perf-hud-pipeline" className="text-right font-medium truncate">
               {engineBadgeText}
               {nativeEngineModeLabel ? ` · ${nativeEngineModeLabel}` : ""}
@@ -6563,34 +6874,34 @@ export function RemoteDesktopViewer({
                 : ""}
             </span>
 
-            <span style={{ color: "#A1A1AA" }}>{copy.perfHudResolutionFps}</span>
+            <span style={{ color: "#9898A3" }}>{copy.perfHudResolutionFps}</span>
             <span className="text-right font-medium">
               {liveResolutionText ?? "--"} · {telemetry.fps !== null ? `${telemetry.fps}fps` : "--fps"}
             </span>
 
-            <span style={{ color: "#A1A1AA" }}>{copy.perfHudBitrate}</span>
+            <span style={{ color: "#9898A3" }}>{copy.perfHudBitrate}</span>
             <span className="text-right font-medium">
               {formatBitrateMbps(telemetry.bitrateKbps) ?? bitrateCompact ?? "--"}
             </span>
 
-            <span style={{ color: "#A1A1AA" }}>{copy.perfHudRouteRtt}</span>
+            <span style={{ color: "#9898A3" }}>{copy.perfHudRouteRtt}</span>
             <span className="text-right font-medium">
               {connectionRouteLabel} · {telemetry.rttMs !== null ? `${telemetry.rttMs}ms` : "--ms"}
             </span>
 
-            <span style={{ color: "#A1A1AA" }}>{copy.perfHudEncodeLatency}</span>
+            <span style={{ color: "#9898A3" }}>{copy.perfHudEncodeLatency}</span>
             <span className="text-right font-medium">
               {telemetry.encodeMs !== null && telemetry.encodeMs !== undefined
                 ? `${telemetry.encodeMs.toFixed(1)}ms`
                 : "--"}
             </span>
 
-            <span style={{ color: "#A1A1AA" }}>{copy.perfHudDecodeLatency}</span>
+            <span style={{ color: "#9898A3" }}>{copy.perfHudDecodeLatency}</span>
             <span data-testid="rd-perf-hud-decode-ms" className="text-right font-medium">
               {nativeDecodeMs !== null ? `${nativeDecodeMs.toFixed(1)}ms` : "--"}
             </span>
 
-            <span style={{ color: "#A1A1AA" }}>{copy.perfHudStatus}</span>
+            <span style={{ color: "#9898A3" }}>{copy.perfHudStatus}</span>
             <span
               className="text-right font-semibold"
               style={{ color: qualityLimitationLabel ? "#FBBF24" : "#4ADE80" }}
@@ -7398,9 +7709,84 @@ export function RemoteDesktopViewer({
   );
 }
 
+function ToolbarDivider() {
+  return (
+    <span
+      aria-hidden="true"
+      className="h-4 w-px mx-0.5 shrink-0"
+      style={{ backgroundColor: "rgba(255, 255, 255, 0.12)" }}
+    />
+  );
+}
+
+function PopoverHeader({
+  icon,
+  title,
+  closeAria,
+  onClose,
+}: {
+  icon: IconName;
+  title: string;
+  closeAria: string;
+  onClose: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 px-0.5 pb-1 border-b" style={{ borderColor: "rgba(255, 255, 255, 0.08)" }}>
+      <div className="flex items-center gap-2 min-w-0">
+        <span
+          className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+          style={{ backgroundColor: "rgba(10, 132, 255, 0.18)", color: "#60A5FA" }}
+        >
+          <Icon name={icon} size={13.5} />
+        </span>
+        <span className="text-[13px] font-semibold tracking-tight truncate" style={{ color: "#F5F5F7" }}>
+          {title}
+        </span>
+      </div>
+      <button
+        type="button"
+        aria-label={closeAria}
+        onClick={onClose}
+        className="inline-flex items-center justify-center w-6 h-6 rounded-lg hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+        style={{ color: "#9898A3" }}
+      >
+        <Icon name="close" size={13} />
+      </button>
+    </div>
+  );
+}
+
+function PopoverSectionCard({
+  title,
+  children,
+}: {
+  title?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      {title && (
+        <div className="text-[11.5px] font-semibold px-1.5" style={{ color: "#A1A1AE" }}>
+          {title}
+        </div>
+      )}
+      <div
+        className="rounded-2xl p-1 flex flex-col gap-0.5"
+        style={{
+          backgroundColor: "rgba(255, 255, 255, 0.04)",
+          border: "1px solid rgba(255, 255, 255, 0.08)",
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function LiveStreamMetricsBanner({
   summary,
   fps,
+  rttMs,
   engineBadge,
   pipelineModeLabel,
   decodeMs,
@@ -7409,6 +7795,7 @@ function LiveStreamMetricsBanner({
 }: {
   summary: string;
   fps: number | null;
+  rttMs?: number | null;
   engineBadge?: string;
   pipelineModeLabel?: string | null;
   decodeMs?: number | null;
@@ -7418,10 +7805,11 @@ function LiveStreamMetricsBanner({
   return (
     <div
       data-testid="rd-live-stream-metrics"
-      className="flex flex-col gap-1 px-2.5 py-1.5 rounded-xl text-[11.5px] font-medium min-w-0"
+      className="flex flex-col gap-2 px-3 py-2.5 rounded-2xl text-[11.5px] font-medium min-w-0"
       style={{
-        backgroundColor: "rgba(255, 255, 255, 0.06)",
+        backgroundColor: "rgba(255, 255, 255, 0.055)",
         border: "1px solid rgba(255, 255, 255, 0.10)",
+        boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.08)",
         color: "#E5E5EA",
         fontVariantNumeric: "tabular-nums",
       }}
@@ -7430,28 +7818,37 @@ function LiveStreamMetricsBanner({
         <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
           <span
             aria-hidden="true"
-            className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ backgroundColor: "var(--aurora-success)" }}
+            className="inline-block w-2 h-2 rounded-full shrink-0"
+            style={{
+              backgroundColor: limitationLabel ? "#FBBF24" : "#34C759",
+              boxShadow: limitationLabel ? "0 0 8px rgba(251, 191, 36, 0.45)" : "0 0 8px rgba(52, 199, 89, 0.45)",
+            }}
           />
-          <span className="truncate font-mono">{summary}</span>
-        </span>
-        {fps !== null && (
-          <span className="shrink-0 font-mono text-[11px]" style={{ color: "#A1A1AA" }}>
-            {fps}fps
+          <span className="truncate font-semibold text-[12px]" style={{ color: "#F5F5F7" }}>
+            {summary}
           </span>
-        )}
+        </span>
+        <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px]" style={{ color: "#C7C7D1" }}>
+          {fps !== null && <span className="font-semibold" style={{ color: "#4ADE80" }}>{fps}fps</span>}
+          {rttMs !== null && rttMs !== undefined && (
+            <>
+              <span className="opacity-35">·</span>
+              <span>{rttMs}ms</span>
+            </>
+          )}
+        </span>
       </div>
       {(engineBadge || pipelineModeLabel || (decodeMs !== null && decodeMs !== undefined) || limitationLabel) && (
         <div className="flex items-center gap-1.5 flex-wrap text-[10.5px]">
           {engineBadge && (
             <span
-              className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-semibold"
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-semibold"
               style={
                 isNative
                   ? {
-                      backgroundColor: "rgba(48, 209, 88, 0.16)",
+                      backgroundColor: "rgba(52, 199, 89, 0.16)",
                       color: "#4ADE80",
-                      border: "1px solid rgba(48, 209, 88, 0.30)",
+                      border: "1px solid rgba(52, 199, 89, 0.28)",
                     }
                   : {
                       backgroundColor: "rgba(255, 255, 255, 0.08)",
@@ -7467,11 +7864,11 @@ function LiveStreamMetricsBanner({
           {pipelineModeLabel && (
             <span
               data-testid="rd-pipeline-mode-badge"
-              className="inline-flex items-center rounded-full px-1.5 py-0.5 font-semibold"
+              className="inline-flex items-center rounded-lg px-2 py-0.5 font-semibold"
               style={{
                 backgroundColor: "rgba(10, 132, 255, 0.16)",
                 color: "#60A5FA",
-                border: "1px solid rgba(10, 132, 255, 0.30)",
+                border: "1px solid rgba(10, 132, 255, 0.28)",
               }}
             >
               {pipelineModeLabel}
@@ -7480,11 +7877,11 @@ function LiveStreamMetricsBanner({
           {decodeMs !== null && decodeMs !== undefined && (
             <span
               data-testid="rd-decode-latency-badge"
-              className="inline-flex items-center rounded-full px-1.5 py-0.5 font-mono font-medium"
+              className="inline-flex items-center rounded-lg px-2 py-0.5 font-medium"
               style={{
-                backgroundColor: "rgba(255, 255, 255, 0.08)",
+                backgroundColor: "rgba(255, 255, 255, 0.07)",
                 color: "#D4D4D8",
-                border: "1px solid rgba(255, 255, 255, 0.12)",
+                border: "1px solid rgba(255, 255, 255, 0.10)",
               }}
             >
               {decodeMs.toFixed(1)}ms
@@ -7492,11 +7889,11 @@ function LiveStreamMetricsBanner({
           )}
           {limitationLabel && (
             <span
-              className="inline-flex items-center rounded-full px-1.5 py-0.5 font-semibold"
+              className="inline-flex items-center rounded-lg px-2 py-0.5 font-semibold"
               style={{
                 backgroundColor: "rgba(255, 159, 10, 0.16)",
                 color: "#FBBF24",
-                border: "1px solid rgba(255, 159, 10, 0.30)",
+                border: "1px solid rgba(255, 159, 10, 0.28)",
               }}
             >
               {limitationLabel}
@@ -7522,23 +7919,18 @@ function CodecModeToggleSection({
   onChange: (pref: RemoteDesktopCodecPreference) => void;
 }) {
   return (
-    <div
-      className="mt-1 pt-2 border-t flex flex-col gap-1.5"
-      style={{ borderColor: "rgba(255, 255, 255, 0.10)" }}
-    >
-      <div
-        className="text-[11px] font-semibold uppercase tracking-wider px-1"
-        style={{ color: "#A1A1AA" }}
-      >
+    <div className="flex flex-col gap-1.5">
+      <div className="text-[11.5px] font-semibold px-1.5" style={{ color: "#A1A1AE" }}>
         {title}
       </div>
       <div
         role="group"
         aria-label={title}
-        className="grid grid-cols-2 gap-1 p-1 rounded-xl"
+        className="grid grid-cols-2 gap-1 p-1 rounded-2xl"
         style={{
-          backgroundColor: "rgba(255, 255, 255, 0.06)",
-          border: "1px solid rgba(255, 255, 255, 0.10)",
+          backgroundColor: "rgba(0, 0, 0, 0.28)",
+          border: "1px solid rgba(255, 255, 255, 0.08)",
+          boxShadow: "inset 0 1px 2px rgba(0, 0, 0, 0.35)",
         }}
       >
         <button
@@ -7546,15 +7938,19 @@ function CodecModeToggleSection({
           data-testid="rd-codec-compat"
           aria-pressed={value === "compat"}
           onClick={() => onChange("compat")}
-          className="px-2 py-1.5 rounded-lg text-[11.5px] font-medium text-center transition-colors cursor-pointer min-w-0 truncate"
-          style={{
-            backgroundColor: value === "compat" ? "var(--aurora-accent-soft)" : "transparent",
-            color: value === "compat" ? "var(--aurora-accent)" : "#D4D4D8",
-            border:
-              value === "compat"
-                ? "1px solid var(--aurora-accent-border)"
-                : "1px solid transparent",
-          }}
+          className="px-2 py-1.5 rounded-xl text-[11.5px] font-medium text-center transition-colors cursor-pointer min-w-0 truncate"
+          style={
+            value === "compat"
+              ? {
+                  backgroundColor: "#0A84FF",
+                  color: "#FFFFFF",
+                  boxShadow: "0 2px 8px rgba(10, 132, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.24)",
+                }
+              : {
+                  backgroundColor: "transparent",
+                  color: "#B4B4BF",
+                }
+          }
         >
           {compatLabel}
         </button>
@@ -7563,15 +7959,19 @@ function CodecModeToggleSection({
           data-testid="rd-codec-sharp"
           aria-pressed={value === "sharp"}
           onClick={() => onChange("sharp")}
-          className="px-2 py-1.5 rounded-lg text-[11.5px] font-medium text-center transition-colors cursor-pointer min-w-0 truncate"
-          style={{
-            backgroundColor: value === "sharp" ? "var(--aurora-accent-soft)" : "transparent",
-            color: value === "sharp" ? "var(--aurora-accent)" : "#D4D4D8",
-            border:
-              value === "sharp"
-                ? "1px solid var(--aurora-accent-border)"
-                : "1px solid transparent",
-          }}
+          className="px-2 py-1.5 rounded-xl text-[11.5px] font-medium text-center transition-colors cursor-pointer min-w-0 truncate"
+          style={
+            value === "sharp"
+              ? {
+                  backgroundColor: "#0A84FF",
+                  color: "#FFFFFF",
+                  boxShadow: "0 2px 8px rgba(10, 132, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.24)",
+                }
+              : {
+                  backgroundColor: "transparent",
+                  color: "#B4B4BF",
+                }
+          }
         >
           {sharpLabel}
         </button>
@@ -7583,6 +7983,7 @@ function CodecModeToggleSection({
 function ToolbarButton({
   icon,
   label,
+  labelBreakpoint = "md",
   active,
   ariaLabel,
   testId,
@@ -7590,11 +7991,21 @@ function ToolbarButton({
 }: {
   icon: IconName;
   label?: string;
+  labelBreakpoint?: "md" | "lg" | "xl" | "2xl";
   active?: boolean;
   ariaLabel: string;
   testId?: string;
   onClick: () => void;
 }) {
+  const labelVisibilityClass =
+    labelBreakpoint === "2xl"
+      ? "hidden 2xl:inline whitespace-nowrap"
+      : labelBreakpoint === "xl"
+        ? "hidden xl:inline whitespace-nowrap"
+        : labelBreakpoint === "lg"
+          ? "hidden lg:inline whitespace-nowrap"
+          : "hidden md:inline whitespace-nowrap";
+
   return (
     <button
       type="button"
@@ -7602,15 +8013,15 @@ function ToolbarButton({
       aria-label={ariaLabel}
       aria-pressed={active}
       onClick={onClick}
-      className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium shrink-0 transition-colors cursor-pointer"
+      className="inline-flex items-center justify-center gap-1.5 h-8 min-w-8 px-2 rounded-xl text-[12px] font-medium shrink-0 transition-colors hover:bg-white/[0.12] cursor-pointer"
       style={{
-        backgroundColor: active ? "var(--aurora-accent-soft)" : "rgba(255, 255, 255, 0.06)",
-        color: active ? "var(--aurora-accent)" : "#E5E5EA",
-        border: active ? "1px solid var(--aurora-accent-border)" : "1px solid rgba(255, 255, 255, 0.08)",
+        backgroundColor: active ? "rgba(10, 132, 255, 0.22)" : "rgba(255, 255, 255, 0.055)",
+        color: active ? "#60A5FA" : "#E5E5EA",
+        border: active ? "1px solid rgba(10, 132, 255, 0.44)" : "1px solid rgba(255, 255, 255, 0.08)",
       }}
     >
       <Icon name={icon} size={13.5} />
-      {label && <span className="hidden md:inline whitespace-nowrap">{label}</span>}
+      {label && <span className={labelVisibilityClass}>{label}</span>}
     </button>
   );
 }
@@ -7638,25 +8049,35 @@ function PopoverToggleRow({
       aria-checked={checked}
       disabled={disabled}
       onClick={onClick}
-      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-[12.5px] hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+      className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-left text-[12.5px] transition-colors hover:bg-white/[0.07] disabled:opacity-40 cursor-pointer"
       style={{ color: "#F5F5F7" }}
     >
       <span className="flex items-center gap-2.5 min-w-0">
-        <Icon name={icon} size={14} />
-        <span className="truncate">{label}</span>
+        <span
+          className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+          style={{
+            backgroundColor: checked ? "rgba(52, 199, 89, 0.16)" : "rgba(255, 255, 255, 0.07)",
+            color: checked ? "#4ADE80" : "#C7C7D1",
+          }}
+        >
+          <Icon name={icon} size={13} />
+        </span>
+        <span className="truncate font-medium">{label}</span>
       </span>
       <span
         aria-hidden="true"
-        className="w-8 h-4.5 rounded-full relative transition-colors shrink-0 flex items-center px-0.5"
+        className="w-9 h-5 rounded-full relative transition-colors shrink-0 flex items-center px-0.5"
         style={{
-          backgroundColor: checked ? "var(--aurora-accent)" : "rgba(255, 255, 255, 0.18)",
+          backgroundColor: checked ? "#34C759" : "rgba(255, 255, 255, 0.18)",
+          boxShadow: "inset 0 1px 2px rgba(0, 0, 0, 0.28)",
         }}
       >
         <span
-          className="w-3.5 h-3.5 rounded-full transition-transform"
+          className="w-4 h-4 rounded-full transition-transform"
           style={{
             backgroundColor: "#FFFFFF",
-            transform: checked ? "translateX(14px)" : "translateX(0px)",
+            boxShadow: "0 1px 3px rgba(0, 0, 0, 0.35)",
+            transform: checked ? "translateX(16px)" : "translateX(0px)",
           }}
         />
       </span>
@@ -7686,14 +8107,14 @@ function CompactActionTile({
       aria-pressed={active}
       disabled={disabled}
       onClick={onClick}
-      className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11.5px] font-medium text-left disabled:opacity-40 cursor-pointer min-w-0"
+      className="flex items-center gap-2 px-2.5 py-2 rounded-xl text-[11.5px] font-medium text-left transition-colors hover:bg-white/[0.11] disabled:opacity-40 cursor-pointer min-w-0"
       style={{
-        backgroundColor: active ? "var(--aurora-accent-soft)" : "rgba(255, 255, 255, 0.06)",
-        color: active ? "var(--aurora-accent)" : "#F5F5F7",
-        border: active ? "1px solid var(--aurora-accent-border)" : "1px solid rgba(255, 255, 255, 0.08)",
+        backgroundColor: active ? "rgba(10, 132, 255, 0.20)" : "rgba(255, 255, 255, 0.055)",
+        color: active ? "#93C5FD" : "#F5F5F7",
+        border: active ? "1px solid rgba(10, 132, 255, 0.42)" : "1px solid rgba(255, 255, 255, 0.08)",
       }}
     >
-      <Icon name={icon} size={13.5} />
+      <Icon name={icon} size={13.5} className="shrink-0" />
       <span className="truncate">{label}</span>
     </button>
   );
@@ -7758,11 +8179,18 @@ function SharpnessToggleSection({
     { id: "crisp", label: crispLabel },
   ];
   return (
-    <div className="mt-1.5 pt-2 border-t flex flex-col gap-1.5" style={{ borderColor: "rgba(255,255,255,0.08)" }}>
-      <div className="text-[10.5px] font-semibold uppercase tracking-wider px-1" style={{ color: "#A1A1AA" }}>
+    <div className="flex flex-col gap-1.5">
+      <div className="text-[11.5px] font-semibold px-1.5" style={{ color: "#A1A1AE" }}>
         {title}
       </div>
-      <div className="grid grid-cols-3 gap-1.5">
+      <div
+        className="grid grid-cols-3 gap-1 p-1 rounded-2xl"
+        style={{
+          backgroundColor: "rgba(0, 0, 0, 0.28)",
+          border: "1px solid rgba(255, 255, 255, 0.08)",
+          boxShadow: "inset 0 1px 2px rgba(0, 0, 0, 0.35)",
+        }}
+      >
         {options.map((opt) => {
           const active = value === opt.id;
           return (
@@ -7773,11 +8201,18 @@ function SharpnessToggleSection({
               aria-pressed={active}
               onClick={() => onChange(opt.id)}
               className="px-2 py-1.5 rounded-xl text-[11.5px] font-medium text-center cursor-pointer transition-colors"
-              style={{
-                backgroundColor: active ? "var(--aurora-accent-soft)" : "rgba(255,255,255,0.06)",
-                color: active ? "var(--aurora-accent)" : "#F5F5F7",
-                border: active ? "1px solid var(--aurora-accent-border)" : "1px solid rgba(255,255,255,0.08)",
-              }}
+              style={
+                active
+                  ? {
+                      backgroundColor: "#0A84FF",
+                      color: "#FFFFFF",
+                      boxShadow: "0 2px 8px rgba(10, 132, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.24)",
+                    }
+                  : {
+                      backgroundColor: "transparent",
+                      color: "#B4B4BF",
+                    }
+              }
             >
               {opt.label}
             </button>
